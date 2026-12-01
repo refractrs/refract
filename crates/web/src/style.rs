@@ -269,6 +269,12 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
         );
     }
     if let Some(input) = &e.input {
+        if let Some(color) = input.placeholder_color {
+            out.insert("--refract-placeholder-color", color.css());
+        }
+        if let Some(color) = input.selection_color {
+            out.insert("--refract-selection-color", color.css());
+        }
         if input.multiline {
             out.insert("resize", "none".into());
         }
@@ -320,6 +326,43 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placeholder_color_can_change_and_reset() {
+        let Some(Description::Element(mut element, _, _)) = view().describe() else {
+            panic!("element")
+        };
+        element.input = Some(Default::default());
+        for color in [Some(Color::WHITE), Some(Color::BLACK), None] {
+            element.input.as_mut().unwrap().placeholder_color = color;
+            assert_eq!(
+                css(&element).get("--refract-placeholder-color"),
+                color.map(|c| c.css()).as_ref()
+            );
+        }
+    }
+
+    #[test]
+    fn selection_color_is_opt_in_and_resets_without_hiding_the_caret() {
+        let Some(Description::Element(mut element, _, _)) = view().describe() else {
+            panic!("element")
+        };
+        element.input = Some(Default::default());
+        for color in [None, Some(Color::BLACK), None] {
+            element.input.as_mut().unwrap().selection_color = color;
+            let styles = css(&element);
+            let attrs = crate::html::attributes(ElementId(1), &element);
+            assert_eq!(
+                styles.get("--refract-selection-color"),
+                color.map(|c| c.css()).as_ref()
+            );
+            assert_eq!(
+                attrs.contains_key("data-refract-selection-color"),
+                color.is_some()
+            );
+            assert!(!attrs.contains_key("data-refract-selection-hidden"));
+        }
+    }
 
     #[test]
     fn default_styles_need_no_inline_declarations() {

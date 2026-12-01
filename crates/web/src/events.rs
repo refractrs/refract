@@ -157,6 +157,22 @@ pub(super) fn dispatch(inner: &Rc<Inner>, native: &web_sys::Event) -> bool {
         return name == "keyup" || response.default_prevented;
     }
     if matches!(name.as_str(), "focusin" | "focusout") {
+        if let Ok(dom) = inner.dom.try_borrow() {
+            if let Some(entry) = dom.entries.get(&id) {
+                if entry
+                    .element
+                    .input
+                    .as_ref()
+                    .is_some_and(|input| input.rich_text && input.highlight.is_none())
+                {
+                    if name == "focusout" {
+                        crate::rich_text::clear_highlight(&entry.node);
+                    } else {
+                        crate::rich_text::refresh_active_highlight(&entry.node);
+                    }
+                }
+            }
+        }
         let target = if name == "focusin" {
             Some(id)
         } else {
@@ -400,6 +416,9 @@ pub(super) fn publish_selection(inner: &Rc<Inner>, id: ElementId) {
         let Some(input) = &mut entry.element.input else {
             return;
         };
+        if input.rich_text && input.highlight.is_none() {
+            crate::rich_text::refresh_active_highlight(&entry.node);
+        }
         let selection = super::input_selection(&entry.node);
         if selection.is_none() || selection == input.selection {
             return;

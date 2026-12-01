@@ -85,6 +85,9 @@ pub(crate) fn attributes(id: ElementId, e: &Element) -> BTreeMap<&'static str, S
         if let Some(placeholder) = &input.placeholder {
             attrs.insert("placeholder", placeholder.clone());
         }
+        if input.selection_color.is_some() {
+            attrs.insert("data-refract-selection-color", String::new());
+        }
         if !input.selection_visible {
             attrs.insert("data-refract-selection-hidden", String::new());
         }

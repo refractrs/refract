@@ -191,6 +191,7 @@ pub(super) fn set_selection(node: &HtmlElement, range: TextSelection) {
     let (anchor, a) = endpoint(range.anchor);
     let (focus, f) = endpoint(range.focus);
     let _ = selection.set_base_and_extent(&anchor, a, &focus, f);
+    refresh_active_highlight(node);
 }
 
 fn byte(value: &str, target: u32) -> usize {
@@ -204,12 +205,127 @@ fn byte(value: &str, target: u32) -> usize {
     value.len()
 }
 
+// Share a named Highlight across editors, but retain each editor's Range on its
+// node so rerenders/removal can release it. Unlike inline backgrounds, native
+// highlights use the browser's selection geometry across wrapped lines.
+const SAVED_RANGE: &str = "__refractSelectionHighlight";
+fn selection_highlight() -> Option<js_sys::Object> {
+    let window = web_sys::window()?;
+    let css = js_sys::Reflect::get(&window, &"CSS".into()).ok()?;
+    let registry = js_sys::Reflect::get(&css, &"highlights".into()).ok()?;
+    let get = js_sys::Reflect::get(&registry, &"get".into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    let name = wasm_bindgen::JsValue::from_str("refract-selection");
+    let existing = get.call1(&registry, &name).ok()?;
+    if existing.is_object() {
+        return existing.dyn_into().ok();
+    }
+    let constructor = js_sys::Reflect::get(&window, &"Highlight".into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    let highlight = js_sys::Reflect::construct(&constructor, &js_sys::Array::new()).ok()?;
+    let set = js_sys::Reflect::get(&registry, &"set".into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    set.call2(&registry, &name, &highlight).ok()?;
+    Some(highlight.into())
+}
+
+pub(super) fn clear_highlight(node: &HtmlElement) {
+    let Ok(range) = js_sys::Reflect::get(node, &SAVED_RANGE.into()) else {
+        return;
+    };
+    if range.is_undefined() {
+        return;
+    }
+    if let Some(highlight) = selection_highlight() {
+        if let Ok(delete) = js_sys::Reflect::get(&highlight, &"delete".into())
+            .and_then(|v| v.dyn_into::<js_sys::Function>())
+        {
+            let _ = delete.call1(&highlight, &range);
+        }
+    }
+    let _ = js_sys::Reflect::delete_property(node, &SAVED_RANGE.into());
+    let _ = node
+        .style()
+        .remove_property("--refract-preserved-selection");
+    let _ = node.remove_attribute("data-refract-custom-selection");
+}
+
+// Paint active and menu-held ranges with the same browser primitive. Native
+// ::selection metrics differ from ::highlight in all three major engines.
+pub(super) fn refresh_active_highlight(node: &HtmlElement) {
+    if node.has_attribute("data-refract-explicit-highlight") {
+        return;
+    }
+    clear_highlight(node);
+    if !node.has_attribute("data-refract-selection-color")
+        || node.has_attribute("data-refract-selection-hidden")
+    {
+        return;
+    }
+    let active = node
+        .get_root_node()
+        .dyn_into::<web_sys::ShadowRoot>()
+        .ok()
+        .and_then(|root| root.active_element())
+        .or_else(|| node.owner_document()?.active_element());
+    if !active.is_some_and(|active| active.is_same_node(Some(node))) {
+        return;
+    }
+    let Some(range) = selection(node).filter(|s| s.anchor != s.focus) else {
+        return;
+    };
+    let color = node
+        .style()
+        .get_property_value("--refract-selection-color")
+        .unwrap_or_default();
+    if paint_range(node, range, &color).is_some() {
+        let _ = node.set_attribute("data-refract-custom-selection", "");
+    }
+}
+
+fn paint_highlight(node: &HtmlElement, value: refract_core::TextHighlight) -> Option<()> {
+    paint_range(node, value.range, &value.color.css())
+}
+fn paint_range(node: &HtmlElement, value: TextSelection, color: &str) -> Option<()> {
+    let highlight = selection_highlight()?;
+    let length = self::value(node).encode_utf16().count() as u32;
+    let (start, a) = point(node, &mut value.anchor.min(value.focus).min(length))?;
+    let (end, b) = point(node, &mut value.anchor.max(value.focus).min(length))?;
+    let range = node.owner_document()?.create_range().ok()?;
+    range.set_start(&start, a).ok()?;
+    range.set_end(&end, b).ok()?;
+    let add = js_sys::Reflect::get(&highlight, &"add".into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    add.call1(&highlight, &range).ok()?;
+    js_sys::Reflect::set(node, &SAVED_RANGE.into(), &range).ok()?;
+    node.style()
+        .set_property("--refract-preserved-selection", color)
+        .ok()?;
+    Some(())
+}
+
 pub(super) fn render(
     node: &HtmlElement,
     text: &str,
     spans: &[TextSpan],
     highlight: Option<refract_core::TextHighlight>,
+    highlights: &[refract_core::TextHighlight],
 ) -> Result<(), wasm_bindgen::JsValue> {
+    clear_highlight(node);
+    if highlight.is_some() {
+        node.set_attribute("data-refract-explicit-highlight", "")?;
+    } else {
+        node.remove_attribute("data-refract-explicit-highlight")?;
+    }
+    let native_highlight = highlight.is_some() && selection_highlight().is_some();
     let selection = selection(node);
     let document = node.owner_document().expect("mounted rich editor");
     let length = text.encode_utf16().count() as u32;
@@ -217,7 +333,7 @@ pub(super) fn render(
     for span in spans {
         boundaries.extend([span.start.min(length), span.end.min(length)]);
     }
-    if let Some(refract_core::TextHighlight { range, .. }) = highlight {
+    for refract_core::TextHighlight { range, .. } in highlights.iter().chain(highlight.iter()) {
         boundaries.extend([range.anchor.min(length), range.focus.min(length)]);
     }
     boundaries.sort_unstable();
@@ -236,10 +352,15 @@ pub(super) fn render(
             .any(|s| s.start <= range[0] && s.end >= range[1] && s.underline);
         let part = document.create_element("span")?;
         let mut style = String::new();
-        if let Some(highlight) = highlight.filter(|highlight| {
-            let s = highlight.range;
-            s.anchor.min(s.focus) <= range[0] && s.anchor.max(s.focus) >= range[1]
-        }) {
+        if let Some(highlight) = highlight
+            .iter()
+            .filter(|_| !native_highlight)
+            .chain(highlights.iter().rev())
+            .find(|highlight| {
+                let s = highlight.range;
+                s.anchor.min(s.focus) <= range[0] && s.anchor.max(s.focus) >= range[1]
+            })
+        {
             style.push_str(&format!("background:{};", highlight.color.css()));
         }
         if bold {
@@ -262,6 +383,11 @@ pub(super) fn render(
     }
     node.set_text_content(None);
     node.append_child(&fragment)?;
+    if native_highlight {
+        if let Some(highlight) = highlight {
+            let _ = paint_highlight(node, highlight);
+        }
+    }
     if let Some(selection) = selection {
         set_selection(node, selection);
     }

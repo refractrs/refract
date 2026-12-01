@@ -80,11 +80,32 @@ impl Field {
         self
     }
 
+    /// Override placeholder text color on both native and web hosts.
+    pub fn placeholder_color(mut self, color: impl Into<Option<crate::Color>>) -> Self {
+        self.element
+            .input
+            .as_mut()
+            .expect("field input")
+            .placeholder_color = color.into();
+        self
+    }
+
     /// Bind the caret or directional selection without remounting the editor.
     /// `None` leaves selection under host control. Hosts observe user selection
     /// changes and publish the current range before editing commands.
     pub fn selection(mut self, value: Binding<Option<crate::TextSelection>>) -> Self {
         self.selection = Some(value);
+        self
+    }
+
+    /// Set the host selection background without changing its range or caret.
+    /// Pass `None` to restore the host default. Applies to plain and styled fields.
+    pub fn selection_color(mut self, color: impl Into<Option<crate::Color>>) -> Self {
+        self.element
+            .input
+            .as_mut()
+            .expect("field input")
+            .selection_color = color.into();
         self
     }
 
@@ -106,6 +127,16 @@ impl Field {
         let input = self.element.input.as_mut().expect("field input");
         input.rich_text = true;
         input.spans = spans;
+        self
+    }
+
+    /// Decorate multiple UTF-16 ranges without changing selection or formatting.
+    /// Opts into styled editing even when empty, so clearing decorations retains
+    /// the editor, focus, selection, and active composition.
+    pub fn text_highlights(mut self, highlights: Vec<crate::TextHighlight>) -> Self {
+        let input = self.element.input.as_mut().expect("field input");
+        input.rich_text = true;
+        input.highlights = highlights;
         self
     }
 

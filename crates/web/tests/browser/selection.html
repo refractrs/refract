@@ -5,7 +5,7 @@
 <section id="first"></section><section id="second"></section><section id="plain"></section><section id="light"></section>
 <pre id="results">Running…</pre>
 <script type="module">
-import init, {start} from './selection_fixture.js';
+import init, {start, start_highlight_fixture} from './selection_fixture.js';
 const results = document.querySelector('#results'), checks = [];
 const settle = () => new Promise(resolve => setTimeout(resolve, 40));
 function check(value, label) { if (!value) throw Error(label); checks.push(`PASS: ${label}`); }
@@ -24,20 +24,77 @@ function range(editor, anchor, focus) {
   document.getSelection().setBaseAndExtent(a, x, f, y);
 }
 try {
+  if (new URLSearchParams(location.search).has('legacy')) {
+    Object.defineProperty(CSS, 'highlights', {value: undefined});
+  }
   await init();
+  for (const shadow of [true, false]) {
+    const host = document.createElement('section'); document.body.append(host);
+    const app = start_highlight_fixture(host, shadow), root = host.shadowRoot || host;
+    const editor = root.querySelector('[aria-label="editor"]');
+    check(editor.isContentEditable, 'empty highlights opt into rich mode');
+    editor.focus(); range(editor, 4, 1); await settle();
+    for (const enabled of [true, false, true, false]) {
+      app.decorations(enabled); await settle();
+      check(root.querySelector('[aria-label="editor"]') === editor, 'highlight changes retain editor identity');
+      check((root.activeElement || document.activeElement) === editor && document.getSelection().toString() === 'b😀', 'highlight changes retain focus and backward selection');
+    }
+    editor.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+    const content = editor.innerHTML;
+    app.decorations(true); await settle();
+    check(editor.innerHTML === content && root.querySelector('[aria-label="editor"]') === editor, 'highlight updates do not interrupt composition');
+    editor.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true})); await settle();
+    check(!app.last_error(), 'highlight-only editor settles without errors');
+    app.dispose(); host.remove();
+  }
   const a = mount('first'), b = mount('second'), plain = mount('plain', false), light = mount('light', true, false);
+  for (const fixture of [a, plain, light]) {
+    const {editor, app} = fixture;
+    editor.focus();
+    if (editor.isContentEditable) range(editor, 4, 1);
+    else editor.setSelectionRange(1, 4, 'backward');
+    await settle();
+    const baseline = getComputedStyle(editor, '::selection').backgroundColor;
+    const caret = getComputedStyle(editor).caretColor;
+    app.selection_color(true); await settle();
+    check(getComputedStyle(editor, editor.isContentEditable && CSS.highlights ? '::highlight(refract-selection)' : '::selection').backgroundColor === 'rgb(220, 232, 251)', 'field selection uses the configured color');
+    check(fixture.selected() === '4:1' && getComputedStyle(editor).caretColor === caret, 'appearance preserves direction, range, and caret');
+    if (editor.isContentEditable) {
+      app.formatting(true); await settle();
+      check(getComputedStyle(editor.querySelector('span'), CSS.highlights ? '::highlight(refract-selection)' : '::selection').backgroundColor === 'rgb(220, 232, 251)', 'formatted descendants share the field selection color');
+      app.formatting(false); await settle();
+    }
+    app.presentation(false, false); await settle();
+    check(getComputedStyle(editor, '::selection').backgroundColor === 'rgba(0, 0, 0, 0)', 'hidden selection takes precedence over its configured color');
+    app.presentation(false, true);
+    app.selection_color(false); await settle();
+    check(getComputedStyle(editor, '::selection').backgroundColor === baseline && !editor.hasAttribute('data-refract-selection-color') && !editor.style.getPropertyValue('--refract-selection-color'), 'reset restores host appearance and removes overrides');
+    check(!b.editor.hasAttribute('data-refract-selection-color'), 'appearance does not affect another mount');
+  }
   a.editor.focus(); range(a.editor, 4, 1); await settle();
   check(a.selected() === '4:1', 'backward UTF-16 selection is observed without a key command');
   const selected = document.getSelection().toString();
   b.app.presentation(true, true); await settle();
   check(document.getSelection().toString() === selected && a.root.activeElement === a.editor, 'decorating another mount preserves the active selection and focus');
-  check(b.editor.querySelector('span').style.background === 'rgb(255, 200, 0)', 'decoration color is application-configurable');
+  if (globalThis.CSS?.highlights) {
+    check(getComputedStyle(b.editor, '::highlight(refract-selection)').backgroundColor === 'rgb(255, 200, 0)', 'native decoration color is application-configurable');
+    check([...CSS.highlights.get('refract-selection')].some(r => b.editor.contains(r.startContainer) && r.toString().length === 2), 'preserved selection uses a native range rather than inline background boxes');
+    check([...b.editor.querySelectorAll('span')].every(s => !s.style.background), 'preserving selection does not paint shorter inline backgrounds');
+  } else {
+    check(b.editor.querySelector('span').style.background === 'rgb(255, 200, 0)', 'legacy decoration fallback is application-configurable');
+  }
   a.app.presentation(true, true); await settle();
   check(document.getSelection().toString() === selected && a.selected() === '4:1', 'decoration coexists with the host selection in its own field');
   a.app.presentation(true, false); await settle();
   check(getComputedStyle(a.editor).caretColor === 'rgba(0, 0, 0, 0)', 'selection presentation can be explicitly hidden');
   check(document.getSelection().toString() === selected, 'hiding presentation retains the logical selection');
   check(!b.editor.hasAttribute('data-refract-selection-hidden'), 'selection visibility is scoped to its field');
+  document.getSelection().removeAllRanges(); await settle();
+  a.app.presentation(false, true); await settle();
+  check(document.getSelection().toString() === selected && a.selected() === '4:1', 'returning from an app-painted highlight restores the saved native range after the browser clears it');
+  b.app.presentation(true, false); await settle();
+  b.app.presentation(false, true); await settle();
+  check(a.root.activeElement === a.editor && document.getSelection().toString() === selected, 'restoring an unfocused field highlight does not steal selection');
   a.app.presentation(false, true); a.app.select(1, 4); await settle();
   check(a.selected() === '1:4' && document.getSelection().toString() === selected, 'programmatic selection updates preserve direction and range');
   const revision = a.app.revision(); await settle(); await settle();
@@ -48,6 +105,25 @@ try {
   check(document.getSelection().toString() === selected && a.selected() === '1:4', 'formatting updates preserve the directional selection');
   a.app.formatting(false); await settle();
   check(![...a.editor.querySelectorAll('span')].some(span => span.style.fontStyle === 'italic') && a.editor.textContent === 'ab😀cd', 'removing italic resets presentation without changing text');
+  a.app.decorations(true); await settle();
+  const decorations = [...a.editor.querySelectorAll('span')];
+  check(decorations[0].textContent === 'a' && decorations[0].style.background === 'rgb(255, 225, 225)', 'multiple decorations retain the earlier color outside overlaps');
+  check(decorations[1].textContent === 'b😀cd' && decorations[1].style.background === 'rgb(219, 244, 224)', 'later decorations win overlaps with reversed and clamped UTF-16 ranges');
+  check(document.getSelection().toString() === selected && a.selected() === '1:4', 'multiple decorations preserve the directional selection');
+  a.app.decorations(false); await settle();
+  check(![...a.editor.querySelectorAll('span')].some(span => span.style.background) && a.editor.textContent === 'ab😀cd', 'removing decorations restores text without backgrounds');
+  for (const fixture of [a, light]) {
+    fixture.editor.focus(); range(fixture.editor, 4, 1); await settle();
+    for (const reordered of [true, false]) {
+      fixture.app.reorder(reordered); await settle();
+      check(fixture.root.querySelector('[aria-label="editor"]') === fixture.editor, 'reordering retains the same editor node');
+      check(document.getSelection().toString() === selected && fixture.selected() === '4:1', 'reordering preserves the backward UTF-16 selection');
+    }
+    fixture.app.replace_text('xy😀cd'); await settle();
+    check(document.getSelection().toString() === 'y😀' && fixture.selected() === '4:1', 'model text updates preserve an unchanged selection request');
+    fixture.app.replace_text('ab😀cd'); await settle();
+  }
+  a.editor.focus(); range(a.editor, 1, 4); await settle();
   b.app.select(0, 1); await settle();
   check(a.root.activeElement === a.editor && document.getSelection().toString() === selected, 'selection requests on an unfocused field do not steal active selection');
   const beforeComposition = a.selected();
@@ -81,11 +157,28 @@ try {
     wheel();
     check(fixture.app.wheel_max_offset() === 0, 'wheel geometry clears overflow when text fits again');
   }
+  if (globalThis.CSS?.highlights) {
+    b.app.presentation(false, true); b.app.selection_color(true); await settle();
+    Object.assign(b.editor.style, {width:'8px', whiteSpace:'pre-wrap', overflowWrap:'anywhere', lineHeight:'2'});
+    b.editor.focus(); range(b.editor, 0, 2); await settle();
+    const paintedRange = () => [...CSS.highlights.get('refract-selection')].find(r => b.editor.contains(r.startContainer));
+    const geometry = () => JSON.stringify([...new Set([...paintedRange().getClientRects()].map(r => [r.x,r.y,r.width,r.height].join(',')))].sort());
+    check(b.editor.hasAttribute('data-refract-custom-selection') && paintedRange().toString() === 'ab', 'active rich selection uses the shared highlight renderer');
+    const beforeMenu = geometry();
+    b.app.presentation(true, false); await settle();
+    check(geometry() === beforeMenu, 'wrapped selection geometry stays identical when a menu preserves the range');
+    check(getComputedStyle(b.editor, '::after').backgroundImage === 'none', 'no browser-specific gap filling changes the selection');
+    b.app.presentation(false, true); await settle();
+    check(geometry() === beforeMenu, 'closing the menu restores the same active highlight geometry');
+    plain.editor.focus(); await settle();
+    check(!paintedRange(), 'moving focus elsewhere removes the active highlight');
+  }
   for (const fixture of [a,b,plain,light]) { check(!fixture.app.last_error(), 'mount has no runtime errors'); fixture.app.dispose(); }
+  if (globalThis.CSS?.highlights) check(CSS.highlights.get('refract-selection').size === 0, 'disposing mounts releases all native highlight ranges');
   document.dispatchEvent(new Event('selectionchange')); await settle();
   results.textContent = checks.join('\n') + '\nALL CHECKS PASSED';
 } catch (error) {
-  results.textContent = checks.join('\n') + '\nFAIL: ' + (error.stack || error);
+  results.textContent = checks.join('\n') + '\nFAIL: ' + (error.message + '\n' + (error.stack || ''));
   throw error;
 }
 </script>

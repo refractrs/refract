@@ -55,6 +55,7 @@
 .refract-root textarea {
   font: inherit;
   color: inherit;
+  background: transparent;
 }
 
 .refract-root [data-refract-activate] {
@@ -118,12 +119,19 @@
 /* Empty rich fields use the same placeholder contract as native controls. */
 .refract-root [data-refract-rich]:empty::before {
   content: attr(placeholder);
-  color: #7d7d78;
+  color: var(--refract-placeholder-color, #7d7d78);
   pointer-events: none;
 }
 .refract-root [data-refract-rich] {
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* Only opted-in fields override the browser's selection appearance. */
+.refract-root [data-refract-selection-color]::selection,
+.refract-root [data-refract-selection-color] *::selection {
+  background-color: var(--refract-selection-color);
+  color: inherit;
 }
 
 /* Applications can replace selection presentation without clearing the shared
@@ -134,5 +142,22 @@
 .refract-root [data-refract-selection-hidden]::selection,
 .refract-root [data-refract-selection-hidden] *::selection {
   background: transparent;
+  color: inherit;
+}
+
+.refract-root input::placeholder, .refract-root textarea::placeholder { color: var(--refract-placeholder-color, #7d7d78); opacity: 1; }
+
+/* Preserve selection geometry while an application menu owns keyboard focus. */
+.refract-root [data-refract-rich]::highlight(refract-selection),
+.refract-root [data-refract-rich] *::highlight(refract-selection) {
+  background-color: var(--refract-preserved-selection);
+  color: inherit;
+}
+
+/* Opted-in rich editors use the same paint while selecting and while a menu
+   holds the range. The actual browser selection remains intact for editing. */
+.refract-root [data-refract-custom-selection]::selection,
+.refract-root [data-refract-custom-selection] *::selection {
+  background-color: transparent;
   color: inherit;
 }

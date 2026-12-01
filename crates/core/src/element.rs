@@ -60,6 +60,9 @@ pub struct TextInputProperties {
     pub multiline: bool,
     /// Requested UTF-16 selection; `None` leaves the range under host control.
     pub selection: Option<crate::TextSelection>,
+    /// Selection background; `None` preserves the host's default appearance.
+    pub selection_color: Option<crate::Color>,
+    pub placeholder_color: Option<crate::Color>,
     /// Paint the host caret and selection; defaults to true. Does not change the range.
     pub selection_visible: bool,
     /// Use a styled editor; defaults to false. Changing this remounts the control.
@@ -68,6 +71,8 @@ pub struct TextInputProperties {
     pub spans: Vec<TextSpan>,
     /// A visual text decoration independent of the host selection.
     pub highlight: Option<TextHighlight>,
+    /// Additional decorations, painted before the selection highlight.
+    pub highlights: Vec<TextHighlight>,
 }
 
 impl Default for TextInputProperties {
@@ -77,10 +82,13 @@ impl Default for TextInputProperties {
             placeholder: None,
             multiline: false,
             selection: None,
+            selection_color: None,
+            placeholder_color: None,
             selection_visible: true,
             rich_text: false,
             spans: Vec::new(),
             highlight: None,
+            highlights: Vec::new(),
         }
     }
 }
