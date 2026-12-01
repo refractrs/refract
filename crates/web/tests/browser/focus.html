@@ -4,11 +4,21 @@
 <style>body{font:16px system-ui;padding:32px}#host{width:320px}pre{white-space:pre-wrap}</style>
 <div id="host"></div><div id="bindings"></div><pre id="results">Running…</pre>
 <script type="module">
-import init, {start_focus_fixture, start_binding_fixture} from './focus_fixture.js';
+import init, {start_focus_fixture, start_binding_fixture, start_style_fixture} from './focus_fixture.js';
 const results = document.querySelector('#results'), checks = [];
 function check(value, label) {
   if (!value) throw Error(label);
   checks.push(`PASS: ${label}`);
+}
+// WebKit can snap outline widths to device pixels at fractional page zoom.
+// Compare against the same browser's standalone outline at the requested size.
+function outlineWidth(width) {
+  const reference = document.createElement('div');
+  reference.style.outline = `${width}px solid black`;
+  document.body.append(reference);
+  const actual = getComputedStyle(reference).outlineWidth;
+  reference.remove();
+  return actual;
 }
 async function settle() { await new Promise(resolve => setTimeout(resolve, 30)); }
 let app;
@@ -56,6 +66,40 @@ try {
   bound('focus-custom').click(); await settle();
   check(bindings.activeElement === editor && bound('selection').textContent === 'Some(1)', 'disabled requests retain and acknowledge actual focus');
   check(!bindingApp.last_error(), 'binding changes settle without reentrant commit errors');
+  for (const shadow of [true, false]) {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const styleApp = start_style_fixture(host, shadow);
+    const root = shadow ? host.shadowRoot : host;
+    const find = label => root.querySelector(`[aria-label="${label}"]`);
+    const editor = find('style-editor'), box = find('style-box');
+    const defaults = label => {
+      const style = getComputedStyle(editor), layout = getComputedStyle(box);
+      check(style.getPropertyValue('--refract-focus-width').trim() === '2px', `${label}: parent suppression does not affect child focus`);
+      check(style.getPropertyValue('--refract-within-width').trim() === '0px', `${label}: parent focus-within does not leak to child`);
+      check(style.getPropertyValue('--refract-focus-color').trim() === 'rgba(45,87,232,1)', `${label}: child uses default focus color`);
+      check(!editor.style.getPropertyValue('--refract-focus-width') && !editor.style.getPropertyValue('--refract-focus-color'), `${label}: defaults require no inline variables`);
+      check(layout.display === 'block' && layout.flex === '0 0 auto' && layout.paddingTop === '0px' && layout.borderRadius === '0px' && layout.zIndex === '0', `${label}: layout and stacking defaults come from CSS`);
+      check(box.style.length === 0, `${label}: default box has no inline declarations`);
+    };
+    check(styleApp.hydrated(), `style defaults hydrate (shadow=${shadow})`);
+    defaults('initial');
+    editor.focus(); await settle();
+    check(getComputedStyle(editor).outlineWidth === outlineWidth(2) && getComputedStyle(find('style-parent')).outlineWidth === outlineWidth(3), 'keyboard and focus-within outlines use independent values');
+    for (const reset of ['explicit-defaults', 'reset-styles']) {
+      find('custom-styles').click(); await settle();
+      const style = getComputedStyle(editor), layout = getComputedStyle(box);
+      check(style.getPropertyValue('--refract-focus-width').trim() === '4px' && style.getPropertyValue('--refract-edit-color').trim() === 'rgba(0,0,0,0.3137255)', 'custom focus and pointer colors override defaults');
+      check(layout.display === 'flex' && layout.flexGrow === '2' && layout.paddingTop === '12px' && layout.borderRadius === '6px' && layout.zIndex === '5', 'layout overrides are applied');
+      find(reset).click(); await settle();
+      defaults(reset);
+      check(find('style-editor') === editor && find('style-box') === box, 'resets preserve node identity');
+    }
+    editor.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerType:'mouse'}));
+    editor.focus(); await settle();
+    check(getComputedStyle(editor).outlineWidth === outlineWidth(1), 'pointer editing retains the quiet focus ring');
+    check(!styleApp.last_error(), 'style resets complete without host errors');
+  }
   results.textContent = checks.join('\n') + '\nALL CHECKS PASSED';
 } catch (error) {
   results.textContent = checks.join('\n') + '\nFAIL: ' + error.stack;

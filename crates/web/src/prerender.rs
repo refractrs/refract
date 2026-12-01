@@ -100,9 +100,9 @@ fn prerender_app(mut app: App, options: PrerenderOptions) -> Result<String, View
                     e.style.height.map_or(fallback.height, f64::from),
                 );
                 let commands = canvas.draw(size, std::time::Duration::ZERO)?;
-                out.push_str(
-                    &crate::svg::scene(&commands, size, &format!("refract-{}", id.0)).html(),
-                );
+                let mut svg = crate::svg::scene(&commands, size, &format!("refract-{}", id.0));
+                svg.fit_container(e.style.padding, canvas.view_box.is_some());
+                out.push_str(&svg.html());
             }
             render(Some(*id), elements, children, out)?;
             out.push_str(&format!("</{tag}>"));
@@ -279,7 +279,8 @@ mod tests {
             PrerenderOptions::default(),
         )
         .unwrap();
-        assert!(html.contains("z-index:0;"));
+        assert!(html.contains("z-index: 0;"));
+        assert!(!html.contains("z-index:0;"));
         assert!(html.contains("z-index:2;"));
         assert!(html.contains("z-index:-1;"));
         assert!(html.find("First").unwrap() < html.find("Second").unwrap());

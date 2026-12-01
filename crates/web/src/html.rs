@@ -43,14 +43,16 @@ pub(crate) fn attributes(id: ElementId, e: &Element) -> BTreeMap<&'static str, S
             }
             .into(),
         ),
-        (
+    ]);
+    let css = crate::style::css(e);
+    if !css.is_empty() {
+        attrs.insert(
             "style",
-            crate::style::css(e)
-                .iter()
+            css.iter()
                 .map(|(key, value)| format!("{key}:{value};"))
                 .collect(),
-        ),
-    ]);
+        );
+    }
     for (key, value) in [("aria-label", &e.label), ("role", &e.role)] {
         if let Some(value) = value {
             attrs.insert(key, value.clone());

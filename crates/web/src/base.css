@@ -16,8 +16,25 @@
 }
 
 .refract-root .refract-node {
+  display: block;
+  flex: 0 0 auto;
+  padding: 0;
   border: 0 solid transparent;
+  border-radius: 0;
   position: relative;
+  /* Keep descendants within their sibling subtree's native paint order. */
+  z-index: 0;
+  /* Reset on each node: focus styles must not inherit parent overrides. */
+  --refract-focus-color: rgba(45,87,232,1);
+  --refract-focus-width: 2px;
+  --refract-focus-offset: 2px;
+  --refract-edit-color: rgba(45,87,232,0.3137255);
+  --refract-edit-width: 1px;
+  --refract-within-color: rgba(45,87,232,1);
+  --refract-within-width: 0px;
+  --refract-within-offset: 0px;
+  --refract-within-edit-color: rgba(45,87,232,0.3137255);
+  --refract-within-edit-width: 0px;
 }
 
 .refract-root [data-refract-layout="overlay"] > .refract-node {

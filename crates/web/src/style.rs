@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
     let s = &e.style;
     let mut out = BTreeMap::new();
-    // Every positioned node establishes a stacking context, including zero, so
-    // descendants cannot escape their sibling subtree's native paint order.
-    out.insert("z-index", s.z_index.to_string());
+    // Base CSS establishes a stacking context even at the default index.
+    if s.z_index != 0 {
+        out.insert("z-index", s.z_index.to_string());
+    }
     let t = s.transform;
     if t != Transform::default() {
         out.insert(
@@ -23,10 +24,12 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
             format!("{}% {}%", t.anchor.x * 100.0, t.anchor.y * 100.0),
         );
     }
-    // Set both sets on every node: CSS variables inherit, focus styles do not.
-    for (ring, color, width, offset, pointer_color, pointer_width) in [
+    // Base CSS resets focus variables on each node to prevent inheritance.
+    // Emit only differences, so removing an override restores those defaults.
+    for (ring, default, color, width, offset, pointer_color, pointer_width) in [
         (
-            s.focus_ring.unwrap_or_default(),
+            s.focus_ring,
+            FocusRing::default(),
             "--refract-focus-color",
             "--refract-focus-width",
             "--refract-focus-offset",
@@ -34,7 +37,8 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
             "--refract-edit-width",
         ),
         (
-            s.focus_within.unwrap_or(FocusRing::none()),
+            s.focus_within,
+            FocusRing::none(),
             "--refract-within-color",
             "--refract-within-width",
             "--refract-within-offset",
@@ -42,11 +46,24 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
             "--refract-within-edit-width",
         ),
     ] {
-        out.insert(color, ring.color.css());
-        out.insert(width, format!("{}px", ring.width));
-        out.insert(offset, format!("{}px", ring.offset));
-        out.insert(pointer_color, ring.pointer().color.css());
-        out.insert(pointer_width, format!("{}px", ring.pointer().width));
+        let Some(ring) = ring else { continue };
+        if ring.color != default.color {
+            out.insert(color, ring.color.css());
+        }
+        if ring.width != default.width {
+            out.insert(width, format!("{}px", ring.width));
+        }
+        if ring.offset != default.offset {
+            out.insert(offset, format!("{}px", ring.offset));
+        }
+        let pointer = ring.pointer();
+        let default_pointer = default.pointer();
+        if pointer.color != default_pointer.color {
+            out.insert(pointer_color, pointer.color.css());
+        }
+        if pointer.width != default_pointer.width {
+            out.insert(pointer_width, format!("{}px", pointer.width));
+        }
     }
     let align = |a| {
         match a {
@@ -58,15 +75,15 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
         }
         .to_owned()
     };
-    out.insert(
-        "display",
-        match s.layout {
-            Layout::Row | Layout::Column => "flex",
-            Layout::Overlay => "grid",
-            _ => "block",
+    match s.layout {
+        Layout::Row | Layout::Column => {
+            out.insert("display", "flex".into());
         }
-        .into(),
-    );
+        Layout::Overlay => {
+            out.insert("display", "grid".into());
+        }
+        _ => {}
+    }
     if matches!(s.layout, Layout::Row | Layout::Column) {
         out.insert(
             "flex-direction",
@@ -96,21 +113,18 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
         out.insert("justify-items", item_alignment(s.justify).into());
         out.insert("align-items", item_alignment(s.align).into());
     }
-    out.insert(
-        "flex",
-        if s.grow > 0.0 {
-            format!("{} 1 0px", s.grow)
-        } else {
-            "0 0 auto".into()
-        },
-    );
-    out.insert(
-        "padding",
-        format!(
-            "{}px {}px {}px {}px",
-            s.padding.top, s.padding.right, s.padding.bottom, s.padding.left
-        ),
-    );
+    if s.grow > 0.0 {
+        out.insert("flex", format!("{} 1 0px", s.grow));
+    }
+    if s.padding != Insets::default() {
+        out.insert(
+            "padding",
+            format!(
+                "{}px {}px {}px {}px",
+                s.padding.top, s.padding.right, s.padding.bottom, s.padding.left
+            ),
+        );
+    }
 
     for (key, value) in [
         ("width", s.width),
@@ -186,13 +200,15 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
         }
     }
     let r = s.radius;
-    out.insert(
-        "border-radius",
-        format!(
-            "{}px {}px {}px {}px",
-            r.top_left, r.top_right, r.bottom_right, r.bottom_left
-        ),
-    );
+    if r != CornerRadii::default() {
+        out.insert(
+            "border-radius",
+            format!(
+                "{}px {}px {}px {}px",
+                r.top_left, r.top_right, r.bottom_right, r.bottom_left
+            ),
+        );
+    }
     if let Some(opacity) = s.opacity {
         out.insert("opacity", opacity.to_string());
     }
@@ -257,7 +273,7 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
             out.insert("resize", "none".into());
         }
         if input.rich_text {
-            out.insert("display", "block".into());
+            out.remove("display");
             out.insert(
                 "white-space",
                 if input.multiline { "pre-wrap" } else { "pre" }.into(),
@@ -306,13 +322,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn z_index_establishes_a_stacking_context_even_when_reset_to_zero() {
+    fn default_styles_need_no_inline_declarations() {
+        let Some(Description::Element(mut element, _, _)) = view().describe() else {
+            panic!("element")
+        };
+        assert!(css(&element).is_empty());
+        assert!(!crate::html::attributes(ElementId(1), &element).contains_key("style"));
+        element.style.focus_ring = Some(FocusRing::default());
+        element.style.focus_within = Some(FocusRing::none());
+        assert!(css(&element).is_empty());
+        element.style.grow = 1.0;
+        element.style.padding = Insets::all(8.0);
+        element.style.radius = CornerRadii::all(4.0);
+        assert_eq!(css(&element).len(), 3);
+        element.style = Style::default();
+        assert!(css(&element).is_empty());
+    }
+
+    #[test]
+    fn z_index_reset_removes_the_override() {
         let Some(Description::Element(mut element, _, _)) = view().describe() else {
             panic!("element")
         };
         for index in [0, i32::MIN, i32::MAX, 0] {
             element.style.z_index = index;
-            assert_eq!(css(&element)["z-index"], index.to_string());
+            if index == 0 {
+                assert!(!css(&element).contains_key("z-index"));
+            } else {
+                assert_eq!(css(&element)["z-index"], index.to_string());
+            }
         }
     }
 
@@ -442,7 +480,7 @@ mod tests {
         assert_eq!(reset["border-radius"], "4px 4px 4px 4px");
     }
     #[test]
-    fn focus_styles_reset_and_do_not_inherit_from_ancestors() {
+    fn focus_styles_emit_only_overrides_and_remove_them_on_reset() {
         let Some(Description::Element(mut element, _, _)) = view().describe() else {
             panic!("element")
         };
@@ -450,14 +488,58 @@ mod tests {
         element.style.focus_within = Some(FocusRing::new(Color::BLACK, 3.0, 4.0));
         let custom = css(&element);
         assert_eq!(custom["--refract-focus-width"], "0px");
+        assert_eq!(custom["--refract-edit-width"], "0px");
+        assert!(!custom.contains_key("--refract-focus-color"));
+        assert!(!custom.contains_key("--refract-edit-color"));
+        assert_eq!(custom["--refract-within-color"], Color::BLACK.css());
         assert_eq!(custom["--refract-within-width"], "3px");
         assert_eq!(custom["--refract-within-offset"], "4px");
         assert_eq!(custom["--refract-within-edit-width"], "1px");
         element.style.focus_ring = None;
         element.style.focus_within = None;
         let reset = css(&element);
-        assert_eq!(reset["--refract-focus-width"], "2px");
-        assert_eq!(reset["--refract-within-width"], "0px");
-        assert_eq!(reset["--refract-within-edit-width"], "0px");
+        assert!(reset.is_empty());
+    }
+
+    #[test]
+    fn stylesheet_focus_defaults_match_portable_focus_rings() {
+        let block = crate::html::BASE_STYLE
+            .split_once(".refract-root .refract-node {")
+            .unwrap()
+            .1
+            .split_once('}')
+            .unwrap()
+            .0;
+        for (ring, color, width, offset, pointer_color, pointer_width) in [
+            (
+                FocusRing::default(),
+                "focus-color",
+                "focus-width",
+                "focus-offset",
+                "edit-color",
+                "edit-width",
+            ),
+            (
+                FocusRing::none(),
+                "within-color",
+                "within-width",
+                "within-offset",
+                "within-edit-color",
+                "within-edit-width",
+            ),
+        ] {
+            for (property, value) in [
+                (color, ring.color.css()),
+                (width, format!("{}px", ring.width)),
+                (offset, format!("{}px", ring.offset)),
+                (pointer_color, ring.pointer().color.css()),
+                (pointer_width, format!("{}px", ring.pointer().width)),
+            ] {
+                assert!(
+                    block.contains(&format!("--refract-{property}: {value};")),
+                    "{property}"
+                );
+            }
+        }
     }
 }
