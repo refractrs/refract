@@ -5,6 +5,14 @@ use crate::{App, Observer, Read, Runtime, State};
 use std::{cell::Cell, fmt, rc::Rc};
 pub use url::Url;
 
+/// The host's preferred appearance, independent of application overrides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColorScheme {
+    #[default]
+    Light,
+    Dark,
+}
+
 const REQUEST_CAPACITY: usize = 128;
 
 /// Available layout space in logical pixels, independent of rendered content.
@@ -117,6 +125,7 @@ pub struct Surface {
     /// is retained while inactive.
     pub is_active: Read<bool>,
     pub viewport: Read<Option<Viewport>>,
+    pub color_scheme: Read<ColorScheme>,
     pub title: Read<String>,
     pub location: Read<Option<Url>>,
     pub capabilities: Read<SurfaceCapabilities>,
@@ -180,6 +189,7 @@ pub struct SurfaceDriver {
     window_active: State<bool>,
     surface: Rc<Surface>,
     viewport: State<Option<Viewport>>,
+    color_scheme: State<ColorScheme>,
     title: State<String>,
     location: State<Option<Url>>,
     observer: Observer,
@@ -196,6 +206,7 @@ impl SurfaceDriver {
         let rt = app.runtime_mut();
         let window_active = State::new(rt, true);
         let viewport = State::new(rt, None);
+        let color_scheme = State::new(rt, ColorScheme::Light);
         let title = State::new(rt, title);
         let location = State::new(rt, location);
         let capabilities = State::new(rt, capabilities);
@@ -208,6 +219,7 @@ impl SurfaceDriver {
         let surface = Rc::new(Surface {
             is_active: window_active.read_only(),
             viewport: viewport.read_only(),
+            color_scheme: color_scheme.read_only(),
             title: title.read_only(),
             location: location.read_only(),
             capabilities: capabilities.read_only(),
@@ -219,6 +231,7 @@ impl SurfaceDriver {
             window_active,
             surface,
             viewport,
+            color_scheme,
             title,
             location,
             observer,
@@ -233,6 +246,12 @@ impl SurfaceDriver {
     pub fn publish_active(&self, rt: &mut Runtime, active: bool) {
         if self.surface.active.get() {
             self.window_active.set_if_changed(rt, active);
+        }
+    }
+
+    pub fn publish_color_scheme(&self, rt: &mut Runtime, scheme: ColorScheme) {
+        if self.surface.active.get() {
+            self.color_scheme.set_if_changed(rt, scheme);
         }
     }
 

@@ -249,3 +249,36 @@ fn passive_surfaces_reject_writes_and_request_admission_is_bounded() {
         .all(|request| request.status.get(app.runtime())
             == RequestStatus::Failed(SurfaceError::Closed)));
 }
+
+#[test]
+fn color_scheme_changes_invalidate_readers_until_the_surface_closes() {
+    let calls = Rc::new(Cell::new(0));
+    let view = view_fn({
+        let calls = calls.clone();
+        move |cx| {
+            let surface = cx.object::<Surface>()?;
+            calls.set(calls.get() + 1);
+            Ok(text(format!("{:?}", cx.read(&surface.color_scheme))))
+        }
+    });
+    let mut app = App::new(view);
+    let mut host = TestHost::default();
+    let surface = host.install_surface(&mut app, "Appearance", None);
+    host.flush(&mut app).unwrap();
+    assert_eq!(surface.color_scheme.get(app.runtime()), ColorScheme::Light);
+    assert_eq!(calls.get(), 1);
+
+    host.surface.as_ref().unwrap().publish_color_scheme(app.runtime_mut(), ColorScheme::Dark);
+    assert!(host.flush(&mut app).unwrap());
+    assert_eq!(surface.color_scheme.get(app.runtime()), ColorScheme::Dark);
+    assert_eq!(calls.get(), 2);
+    host.surface.as_ref().unwrap().publish_color_scheme(app.runtime_mut(), ColorScheme::Dark);
+    assert!(!host.flush(&mut app).unwrap());
+    assert_eq!(calls.get(), 2);
+
+    host.surface.as_ref().unwrap().close(app.runtime_mut());
+    host.surface.as_ref().unwrap().publish_color_scheme(app.runtime_mut(), ColorScheme::Light);
+    host.flush(&mut app).unwrap();
+    assert_eq!(surface.color_scheme.get(app.runtime()), ColorScheme::Dark);
+    assert_eq!(calls.get(), 2);
+}
