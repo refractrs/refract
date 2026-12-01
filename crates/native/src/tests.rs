@@ -2137,3 +2137,48 @@ fn canvas_pointer_handlers_receive_local_geometry_from_the_host() {
         refract_core::Point::new(95.0, 30.0)
     );
 }
+
+#[test]
+fn translated_scroll_menus_paint_visible_canvas_icons_only() {
+    let icon = || {
+        canvas(|g, _| {
+            g.fill(
+                &Path::rectangle(refract_core::Rect::new(0.0, 0.0, 20.0, 20.0)),
+                Color::BLACK,
+            );
+        })
+        .width(20.0)
+        .height(20.0)
+    };
+    for (x, expected) in [(200.0, 1), (650.0, 0), (-400.0, 0)] {
+        let mut app = App::new(
+            z_stack()
+                .alignment(Alignment::Start, Alignment::Start)
+                .child(
+                    scroll_view(
+                        v_stack()
+                            .child(icon())
+                            .child(view().height(120.0))
+                            .child(icon()),
+                    )
+                    .width(300.0)
+                    .height(40.0)
+                    .offset(x, 150.0),
+                )
+                .fill_width()
+                .fill_height(),
+        );
+        let mut host = Host::new().unwrap();
+        flush(&mut app, &mut host);
+        let rendered = frame(&mut host);
+        assert_eq!(
+            rendered
+                .commands
+                .iter()
+                .filter(|command| matches!(command, DrawCommand::Canvas { .. }))
+                .count(),
+            expected,
+            "Only icons inside both the translated scroll clip and the viewport should paint"
+        );
+    }
+}
