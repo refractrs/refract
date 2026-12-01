@@ -4,7 +4,7 @@
 <style>body{font:16px system-ui;padding:32px}#host{width:320px}pre{white-space:pre-wrap}</style>
 <div id="host"></div><div id="bindings"></div><pre id="results">Running…</pre>
 <script type="module">
-import init, {start_focus_fixture, start_binding_fixture, start_style_fixture} from './focus_fixture.js';
+import init, {start_focus_fixture, start_binding_fixture, start_style_fixture, start_recovery_fixture} from './focus_fixture.js';
 const results = document.querySelector('#results'), checks = [];
 function check(value, label) {
   if (!value) throw Error(label);
@@ -43,6 +43,16 @@ try {
   find('clear').click(); await settle();
   check(root.activeElement === null, 'removing all focusable controls clears focus');
   check(!app.last_error(), 'focus callbacks do not cause reentrant commit errors');
+  const recoveryHost = document.createElement('div'); document.body.append(recoveryHost);
+  const recoveryApp = start_recovery_fixture(recoveryHost), recovery = recoveryHost.shadowRoot;
+  const recovered = label => recovery.querySelector(`[aria-label="${label}"]`);
+  recovered('target-1').focus(); await settle();
+  const offset = recovered('viewport').scrollTop;
+  recovered('replace-focus').click(); await settle();
+  check(recovery.activeElement === recovered('target-0'), 'explicit focus wins over recovery');
+  check(!recovered('recovery-log').textContent.includes('2:true'), 'temporary recovery target never receives focus');
+  check(recovered('viewport').scrollTop === offset, 'temporary recovery target does not scroll the viewport');
+  check(!recoveryApp.last_error(), 'combined recovery and request settle without errors');
   const bindingApp = start_binding_fixture(document.querySelector('#bindings'));
   const bindings = document.querySelector('#bindings').shadowRoot;
   const bound = label => bindings.querySelector(`[aria-label="${label}"]`);

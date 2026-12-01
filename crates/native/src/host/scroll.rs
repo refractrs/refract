@@ -155,7 +155,9 @@ impl Host {
             .scroll_geometry()
             .is_some_and(|(_, _, current, _)| current != next);
         entry.set_scroll(next);
-        self.scrolling.reveal(id, Instant::now());
+        if delta.x != 0.0 || delta.y != 0.0 {
+            self.scrolling.reveal(id, Instant::now());
+        }
         changed
     }
 

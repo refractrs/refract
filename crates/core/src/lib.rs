@@ -70,7 +70,7 @@ pub mod prelude {
         ColorScheme, Container, CornerRadii, Derived, Direction, Empty, EnvironmentKey, Field,
         FocusRing, Gradient, GradientStop, HistoryMode, Image, ImageFit, ImageFormat, ImageSource,
         Insets, LinearGradient, MemoryHistory, MessageSender, MessageSubscription, Overlay, PointerCursor,
-        RadialGradient, Read, Request, RequestStatus, Runtime, ScrollEvent, ScrollFollow,
+        RadialGradient, Read, Request, RequestStatus, Runtime, ScrollAnchoring, ScrollEvent, ScrollFollow,
         ScrollMetrics, ScrollOffset, ScrollPosition, ScrollSize, ScrollView, SendError, Spacer,
         Stack, State, Surface, SurfaceCapabilities, SurfaceCommand, SurfaceDriver, SurfaceError,
         SurfaceRequest, Text, Url, View, ViewContext, ViewError, ViewExt, Viewport,
