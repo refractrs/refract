@@ -303,6 +303,9 @@ fn dispose(inner: &Inner) {
     let mut dom = inner.dom.borrow_mut();
     dom.root.remove();
     dom.stylesheet.remove();
+    for entry in dom.entries.values() {
+        crate::rich_text::clear_highlight(&entry.node);
+    }
     dom.entries.clear();
     dom.presentation.clear();
     dom.exits.clear();
@@ -997,8 +1000,13 @@ fn dispatch(inner: &Rc<Inner>, event: &web_sys::Event) {
                         .unwrap_or_else(|| input_value(&node));
                     let input = entry.element.input.as_ref().expect("composing input");
                     if input.rich_text {
-                        let _ =
-                            crate::rich_text::render(&node, &value, &input.spans, input.highlight);
+                        let _ = crate::rich_text::render(
+                            &node,
+                            &value,
+                            &input.spans,
+                            input.highlight,
+                            &input.highlights,
+                        );
                     } else {
                         set_value(&node, &value);
                     }
@@ -1112,7 +1120,7 @@ fn set_input_selection(node: &HtmlElement, selection: refract_core::TextSelectio
 /// Preserve selection when applying model text; equal values leave the editor alone.
 fn set_value(node: &HtmlElement, value: &str) {
     if node.has_attribute("data-refract-rich") {
-        let _ = crate::rich_text::render(node, value, &[], None);
+        let _ = crate::rich_text::render(node, value, &[], None, &[]);
         return;
     }
     // Browser selection offsets count UTF-16 code units, not Rust UTF-8 bytes.
@@ -1515,6 +1523,16 @@ impl Dom {
             self.root.remove_attribute("data-refract-prerender")?;
             if adopted {
                 self.hydrated = true;
+                for entry in self.entries.values() {
+                    if entry
+                        .element
+                        .input
+                        .as_ref()
+                        .is_some_and(|input| input.rich_text && input.highlight.is_none())
+                    {
+                        crate::rich_text::refresh_active_highlight(&entry.node);
+                    }
+                }
                 self.revision = update.revision;
                 return Ok(());
             }
@@ -1533,6 +1551,7 @@ impl Dom {
                 .filter(|entry| entry.node.is_same_node(Some(node)))
                 .map(|_| id)
         });
+        let retained_selection = active_id.and_then(|id| input_selection(&self.entries[&id].node));
         let recover = active_id.filter(|focused| {
             update.patches.iter().any(|patch| match patch {
                 Patch::Remove(id) => id == focused,
@@ -1632,6 +1651,7 @@ impl Dom {
                 }
                 Patch::Remove(id) => {
                     if let Some(entry) = self.entries.remove(id) {
+                        crate::rich_text::clear_highlight(&entry.node);
                         entry.node.remove();
                         self.calls += 1;
                     }
@@ -1666,6 +1686,38 @@ impl Dom {
             }
         }
 
+        // insertBefore can reset a retained contenteditable's caret even when
+        // its text and model selection were already applied earlier in the patch.
+        if recover.is_none()
+            && update
+                .patches
+                .iter()
+                .any(|p| matches!(p, Patch::Children(..)))
+        {
+            if let Some(entry) = active_id.and_then(|id| self.entries.get(&id)) {
+                if !entry.composing {
+                    if let Some(selection) = entry
+                        .element
+                        .input
+                        .as_ref()
+                        .and_then(|input| input.selection)
+                        .or(retained_selection)
+                    {
+                        set_input_selection(&entry.node, selection);
+                    }
+                }
+            }
+        }
+        for entry in self.entries.values() {
+            if entry
+                .element
+                .input
+                .as_ref()
+                .is_some_and(|input| input.rich_text && input.highlight.is_none())
+            {
+                crate::rich_text::refresh_active_highlight(&entry.node);
+            }
+        }
         self.revision = update.revision;
         Ok(())
     }
@@ -1814,6 +1866,14 @@ fn apply_properties(entry: &mut Entry, new: &Element, initial: bool) -> Result<u
     if let Some(input) = &new.input {
         // Identity changes replace the control, so retained inputs have the same mode.
         let previous = old.input.as_ref().expect("retained input");
+        if initial || input.selection_color.is_some() != previous.selection_color.is_some() {
+            if input.selection_color.is_some() {
+                node.set_attribute("data-refract-selection-color", "")?;
+            } else {
+                node.remove_attribute("data-refract-selection-color")?;
+            }
+            calls += 1;
+        }
         if initial || input.selection_visible != previous.selection_visible {
             if input.selection_visible {
                 node.remove_attribute("data-refract-selection-hidden")?;
@@ -1827,12 +1887,19 @@ fn apply_properties(entry: &mut Entry, new: &Element, initial: bool) -> Result<u
             || input.value != previous.value
             || input.spans != previous.spans
             || input.highlight != previous.highlight
+            || input.highlights != previous.highlights
         {
             if entry.composing {
                 // Defer model writes until compositionend so the IME can finish editing.
                 entry.pending_value = Some(input.value.clone());
             } else if input.rich_text {
-                crate::rich_text::render(node, &input.value, &input.spans, input.highlight)?;
+                crate::rich_text::render(
+                    node,
+                    &input.value,
+                    &input.spans,
+                    input.highlight,
+                    &input.highlights,
+                )?;
                 calls += 1;
             } else if input_value(node) != input.value {
                 set_value(node, &input.value);
@@ -1840,7 +1907,20 @@ fn apply_properties(entry: &mut Entry, new: &Element, initial: bool) -> Result<u
             }
         }
 
-        if !entry.composing && (initial || input.selection != previous.selection) {
+        // Hand an application-painted range back to the native editor even if
+        // its bound offsets did not change. Safari can clear the DOM selection
+        // outside the field while a context menu owns its highlight.
+        let restore_highlight = previous.highlight.is_some()
+            && input.highlight.is_none()
+            && !previous.selection_visible
+            && input.selection_visible;
+        if !entry.composing
+            && (initial
+                || input.selection != previous.selection
+                || restore_highlight
+                || (input.rich_text
+                    && (input.value != previous.value || input.spans != previous.spans)))
+        {
             if let Some(selection) = input.selection {
                 set_input_selection(node, selection);
                 calls += 1;

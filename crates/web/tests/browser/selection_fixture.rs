@@ -10,7 +10,11 @@ struct Handles {
     selection: State<Option<TextSelection>>,
     highlight: State<bool>,
     visible: State<bool>,
+    color: State<Option<Color>>,
     formatted: State<bool>,
+    decorations: State<bool>,
+    reordered: State<bool>,
+    value: State<String>,
     wheel_scroll: Rc<Cell<Option<refract_core::ScrollMetrics>>>,
 }
 
@@ -34,9 +38,31 @@ impl SelectionFixture {
         })
     }
 
+    pub fn selection_color(&self, enabled: bool) -> Result<(), JsValue> {
+        self.0.update_inputs(move |handles, rt| {
+            handles
+                .color
+                .set_if_changed(rt, enabled.then_some(Color::rgb(220, 232, 251)));
+        })
+    }
+
     pub fn formatting(&self, enabled: bool) -> Result<(), JsValue> {
         self.0
             .update_inputs(move |handles, rt| handles.formatted.set_if_changed(rt, enabled))
+    }
+
+    pub fn decorations(&self, enabled: bool) -> Result<(), JsValue> {
+        self.0
+            .update_inputs(move |handles, rt| handles.decorations.set_if_changed(rt, enabled))
+    }
+
+    pub fn reorder(&self, enabled: bool) -> Result<(), JsValue> {
+        self.0
+            .update_inputs(move |handles, rt| handles.reordered.set_if_changed(rt, enabled))
+    }
+
+    pub fn replace_text(&self, value: String) -> Result<(), JsValue> {
+        self.0.update_inputs(move |handles, rt| handles.value.set_if_changed(rt, value))
     }
 
     pub fn select(&self, anchor: u32, focus: u32) -> Result<(), JsValue> {
@@ -64,6 +90,23 @@ pub fn start(
     rich: bool,
     shadow: bool,
 ) -> Result<SelectionFixture, JsValue> {
+    start_impl(host, rich, shadow, false)
+}
+
+#[wasm_bindgen]
+pub fn start_highlight_fixture(
+    host: web_sys::Element,
+    shadow: bool,
+) -> Result<SelectionFixture, JsValue> {
+    start_impl(host, false, shadow, true)
+}
+
+fn start_impl(
+    host: web_sys::Element,
+    rich: bool,
+    shadow: bool,
+    highlights_only: bool,
+) -> Result<SelectionFixture, JsValue> {
     refract_web::mount_with_inputs(
         host,
         refract_web::MountOptions {
@@ -77,7 +120,11 @@ pub fn start(
                 selection: State::new(rt, None),
                 highlight: State::new(rt, false),
                 visible: State::new(rt, true),
+                color: State::new(rt, None),
                 formatted: State::new(rt, false),
+                decorations: State::new(rt, false),
+                reordered: State::new(rt, false),
+                value: value.clone(),
                 wheel_scroll: Rc::new(Cell::new(None)),
             };
             let inputs = handles.clone();
@@ -92,6 +139,7 @@ pub fn start(
                 let editor = field(value.binding())
                     .selection(inputs.selection.binding())
                     .selection_visible(visible)
+                    .selection_color(cx.read_state(&inputs.color))
                     .text_highlight(highlight.then_some(TextHighlight {
                         range: TextSelection {
                             anchor: 0,
@@ -109,6 +157,27 @@ pub fn start(
                         let range = *selected.get(cx.runtime());
                         observed.set_if_changed(cx.runtime(), format!("{range:?}"));
                     });
+                let editor = if rich || highlights_only {
+                    editor.text_highlights(if cx.read_state(&inputs.decorations) {
+                        vec![
+                            TextHighlight {
+                                range: TextSelection {
+                                    anchor: 0,
+                                    focus: 6,
+                                },
+                                color: Color::rgb(255, 225, 225),
+                            },
+                            TextHighlight {
+                                range: TextSelection { anchor: 99, focus: 1 },
+                                color: Color::rgb(219, 244, 224),
+                            },
+                        ]
+                    } else {
+                        vec![]
+                    })
+                } else {
+                    editor
+                };
                 let editor = if rich {
                     editor.text_spans(if formatted {
                         vec![TextSpan {
@@ -124,10 +193,15 @@ pub fn start(
                 } else {
                     editor
                 };
+                let editor = editor.key("editor");
+                let marker = text("Marker").key("marker");
+                let content = if cx.read_state(&inputs.reordered) {
+                    v_stack().gap(8.0).child(marker).child(editor)
+                } else {
+                    v_stack().gap(8.0).child(editor).child(marker)
+                };
                 Ok::<_, ViewError>(
-                    v_stack()
-                        .gap(8.0)
-                        .child(editor)
+                    content
                         .child(
                             text(
                                 selection

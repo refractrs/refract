@@ -25,8 +25,11 @@ pub(crate) struct TextEditor {
     model_spans: Vec<refract_core::TextSpan>,
     span_value: String,
     model_selection: Option<refract_core::TextSelection>,
+    selection_color: Option<Color>,
+    placeholder_color: Option<Color>,
     selection_visible: bool,
     highlight: Option<TextHighlight>,
+    highlights: Vec<TextHighlight>,
     pending_value: Option<String>,
     composition: Option<(String, parley::editing::Selection)>,
     typography: Option<Typography>,
@@ -130,8 +133,11 @@ impl TextEditor {
             model_spans: Vec::new(),
             span_value: String::new(),
             model_selection: None,
+            selection_color: input.selection_color,
+            placeholder_color: input.placeholder_color,
             selection_visible: input.selection_visible,
             highlight: input.highlight,
+            highlights: input.highlights.clone(),
             pending_value: None,
             composition: None,
             typography: None,
@@ -151,6 +157,9 @@ impl TextEditor {
         text: &mut TextSystem,
     ) {
         self.highlight = input.highlight;
+        self.highlights.clone_from(&input.highlights);
+        self.selection_color = input.selection_color;
+        self.placeholder_color = input.placeholder_color;
         self.selection_visible = input.selection_visible;
         if self.model_value != input.value {
             self.model_value.clone_from(&input.value);
@@ -461,7 +470,10 @@ impl TextEditor {
             width: b.x1 as f32 - b.x0 as f32,
             height: b.y1 as f32 - b.y0 as f32,
         };
-        if let (Some(highlight), Some(layout)) = (self.highlight, self.buffer.try_layout()) {
+        for highlight in self.highlights.iter().chain(self.highlight.iter()) {
+            let Some(layout) = self.buffer.try_layout() else {
+                continue;
+            };
             let cursor = |target: u32| {
                 let mut offset = 0;
                 let byte = self
@@ -499,7 +511,7 @@ impl TextEditor {
                 frame.commands.push(DrawCommand::Fill {
                     rect: rect(selection),
                     radius: 0.0.into(),
-                    color: Color::rgb(220, 232, 251),
+                    color: self.selection_color.unwrap_or(Color::rgb(220, 232, 251)),
                 });
             }
         }
@@ -510,7 +522,7 @@ impl TextEditor {
                 for run in placeholder.glyph_runs() {
                     frame.commands.push(DrawCommand::Glyphs {
                         origin,
-                        color: Color::rgb(125, 125, 120),
+                        color: self.placeholder_color.unwrap_or(Color::rgb(125, 125, 120)),
                         run: run.clone(),
                     });
                 }
@@ -653,6 +665,40 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_color_updates_and_resets_without_editing_the_buffer() {
+        let (mut editor, mut text, mut input) = setup(false);
+        input.value.clear();
+        input.placeholder = Some("A hint".into());
+        input.selection = Some(refract_core::TextSelection::caret(0));
+        editor.sync(&input, &Typography::default(), &mut text);
+        editor.observe_selection_change();
+        for color in [Some(Color::WHITE), Some(Color::rgb(160, 161, 164)), None] {
+            input.placeholder_color = color;
+            editor.sync(&input, &Typography::default(), &mut text);
+            let mut frame = Frame {
+                commands: vec![],
+                background: Color::BLACK,
+                scale_factor: 1.0,
+            };
+            editor.paint(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 300.0,
+                    height: 40.0,
+                },
+                true,
+                &mut text,
+                &mut frame,
+            );
+            assert!(frame.commands.iter().any(|command| matches!(command,
+                crate::renderer::DrawCommand::Glyphs { color: actual, .. } if *actual == color.unwrap_or(Color::rgb(125, 125, 120)))));
+            assert!(editor.buffer.raw_text().is_empty());
+            assert_eq!(editor.observe_selection_change(), None);
+        }
+    }
+
+    #[test]
     fn highlights_preserve_selection_and_host_presentation_is_explicit() {
         let (mut editor, mut text, mut input) = setup(true);
         let range = refract_core::TextSelection {
@@ -664,13 +710,35 @@ mod tests {
             range,
             color: Color::rgb(255, 200, 0),
         });
+        input.highlights = vec![
+            TextHighlight {
+                range: refract_core::TextSelection {
+                    anchor: 0,
+                    focus: 4,
+                },
+                color: Color::rgb(255, 225, 225),
+            },
+            TextHighlight {
+                range: refract_core::TextSelection {
+                    anchor: 5,
+                    focus: 10,
+                },
+                color: Color::rgb(219, 244, 224),
+            },
+        ];
         let bounds = Rect {
             x: 0.0,
             y: 0.0,
             width: 300.0,
             height: 40.0,
         };
-        for visible in [true, false, true] {
+        for (color, visible) in [
+            (None, true),
+            (Some(Color::BLACK), true),
+            (Some(Color::BLACK), false),
+            (None, true),
+        ] {
+            input.selection_color = color;
             input.selection_visible = visible;
             editor.sync(&input, &Typography::default(), &mut text);
             let mut frame = Frame {
@@ -684,7 +752,13 @@ mod tests {
                 frame.commands.iter().any(|c| matches!(c, crate::renderer::DrawCommand::Fill { color: c, .. } if *c == color))
             };
             assert!(filled(input.highlight.unwrap().color));
-            assert_eq!(filled(Color::rgb(220, 232, 251)), visible);
+            for highlight in &input.highlights {
+                assert!(filled(highlight.color));
+            }
+            assert_eq!(filled(color.unwrap_or(Color::rgb(220, 232, 251))), visible);
+            if color.is_some() {
+                assert!(!filled(Color::rgb(220, 232, 251)));
+            }
             assert_eq!(editor.observe_selection_change(), None);
         }
     }
