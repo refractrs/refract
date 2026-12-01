@@ -481,6 +481,8 @@ pub enum PointerCursor {
 /// Optional values leave the corresponding choice to the adapter when absent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style {
+    /// Inherited host hover/press tint. Disable when the app paints its own feedback.
+    pub automatic_feedback: Option<bool>,
     pub cursor: Option<PointerCursor>,
     pub transform: crate::Transform,
     pub layout: Layout,

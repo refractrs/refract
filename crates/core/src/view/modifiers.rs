@@ -85,6 +85,11 @@ macro_rules! element_modifiers {
             $apply(self, move |e| e.style.background = Some(color))
         }
 
+        /// Control the host's automatic hover/press tint for this subtree.
+        $visibility fn automatic_feedback(self, enabled: bool) -> $output {
+            $apply(self, move |e| e.style.automatic_feedback = Some(enabled))
+        }
+
         /// Layer a linear or radial gradient over the optional solid background color.
         $visibility fn background_gradient(self, gradient: impl Into<$crate::Gradient>) -> $output {
             let gradient = gradient.into();

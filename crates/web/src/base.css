@@ -69,11 +69,11 @@
 }
 
 .refract-root [data-refract-activate]:hover:not([aria-disabled="true"]) {
-  filter: brightness(.95);
+  filter: brightness(var(--refract-hover-brightness, .95));
 }
 
 .refract-root [data-refract-activate]:active:not([aria-disabled="true"]) {
-  filter: brightness(.9);
+  filter: brightness(var(--refract-press-brightness, .9));
 }
 
 .refract-root [data-refract-activate][aria-disabled="true"] {
