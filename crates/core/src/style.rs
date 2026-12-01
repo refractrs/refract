@@ -517,6 +517,8 @@ pub struct Style {
     pub font_weight: Option<u16>,
     /// Inherited when absent; `Some(false)` explicitly requests upright text.
     pub italic: Option<bool>,
+    /// Underline glyphs without changing the text's layout or box borders.
+    pub underline: Option<bool>,
     /// Extra spacing between letters in logical pixels; finite negative values are allowed.
     pub letter_spacing: Option<f32>,
     /// Extra spacing between words in logical pixels; finite negative values are allowed.

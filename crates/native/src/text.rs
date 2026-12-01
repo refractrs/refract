@@ -1,7 +1,7 @@
 //! Parley shaping with per-element caches. Wrapping reflows without reshaping;
 //! truncated labels cache ellipsized glyphs for their current width and alignment.
 
-use crate::renderer::{Glyph, GlyphRun};
+use crate::renderer::{Glyph, GlyphRun, Rect};
 use parley::{AlignmentOptions, FontContext, LayoutContext, PositionedLayoutItem, StyleProperty};
 use refract_core::{Alignment, Color, Style};
 use std::rc::Rc;
@@ -14,6 +14,7 @@ pub(crate) struct Typography {
     pub size: f32,
     pub weight: u16,
     pub italic: bool,
+    pub underline: bool,
     pub letter_spacing: f32,
     pub word_spacing: f32,
     pub line_height: Option<f32>,
@@ -28,6 +29,7 @@ impl Default for Typography {
             size: 14.0,
             weight: 400,
             italic: false,
+            underline: false,
             letter_spacing: 0.0,
             word_spacing: 0.0,
             line_height: None,
@@ -47,6 +49,7 @@ impl Typography {
             size: style.font_size.unwrap_or(self.size),
             weight: style.font_weight.unwrap_or(self.weight),
             italic: style.italic.unwrap_or(self.italic),
+            underline: style.underline.unwrap_or(self.underline),
             letter_spacing: style.letter_spacing.unwrap_or(self.letter_spacing),
             word_spacing: style.word_spacing.unwrap_or(self.word_spacing),
             line_height: style.line_height.or(self.line_height),
@@ -104,6 +107,7 @@ pub(crate) struct TextBlock {
     width: Option<f32>,
     laid_out: bool,
     runs: Option<Vec<Rc<GlyphRun>>>,
+    underlines: Option<Vec<Rect>>,
 }
 
 impl TextSystem {
@@ -159,6 +163,7 @@ impl TextSystem {
             width: None,
             laid_out: false,
             runs: None,
+            underlines: None,
         }
     }
 }
@@ -194,12 +199,36 @@ impl TextBlock {
             self.typography.align = align;
             self.laid_out = true;
             self.runs = None;
+            self.underlines = None;
         }
         (self.layout.width(), self.layout.height())
     }
 
     pub fn glyph_runs(&mut self) -> &[Rc<GlyphRun>] {
         self.runs.get_or_insert_with(|| glyph_runs(&self.layout))
+    }
+
+    /// Decorations follow shaped advances and baselines, never the allocated
+    /// text box width. Cache the ellipsized layout's decorations along with its
+    /// glyphs so truncation and alignment affect both identically.
+    pub fn underline_rects(&mut self) -> &[Rect] {
+        self.underlines.get_or_insert_with(|| {
+            self.layout
+                .lines()
+                .flat_map(|line| line.items())
+                .filter_map(|item| {
+                    let PositionedLayoutItem::GlyphRun(run) = item else {
+                        return None;
+                    };
+                    Some(Rect {
+                        x: run.offset(),
+                        y: run.baseline() + 2.0,
+                        width: run.advance(),
+                        height: (run.run().font_size() / 14.0).max(1.0),
+                    })
+                })
+                .collect()
+        })
     }
 
     /// Keep intrinsic measurement based on the full text. Only the painted
@@ -215,6 +244,7 @@ impl TextBlock {
         let mut shortened = self.ellipsized(system, width);
         shortened.measure(Some(width), self.typography.align);
         self.runs = Some(shortened.glyph_runs().to_vec());
+        self.underlines = Some(shortened.underline_rects().to_vec());
     }
 
     fn ellipsized(&self, system: &mut TextSystem, width: f32) -> TextBlock {
@@ -370,6 +400,30 @@ mod tests {
             .glyphs
             .iter()
             .all(|g| g.x.is_finite() && g.y.is_finite())));
+    }
+
+    #[test]
+    fn underline_uses_glyph_width_and_tracks_ellipsis_and_alignment() {
+        let mut system = TextSystem::default();
+        let mut short = system.shape_label("1", &Typography::default(), true);
+        short.measure(Some(200.0), Alignment::Start);
+        short.prepare_ellipsis(&mut system);
+        let lines = short.underline_rects();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].width > 0.0 && lines[0].width < 20.0);
+        let glyph_width = lines[0].width;
+        short.measure(Some(200.0), Alignment::End);
+        short.prepare_ellipsis(&mut system);
+        assert!((short.underline_rects()[0].x + glyph_width - 200.0).abs() < 0.1);
+
+        let mut long = system.shape_label("A long label to truncate", &Typography::default(), true);
+        long.measure(Some(55.0), Alignment::Start);
+        long.prepare_ellipsis(&mut system);
+        let underline_width: f32 = long.underline_rects().iter().map(|r| r.width).sum();
+        assert!(underline_width > 0.0 && underline_width <= 55.0);
+        long.measure(Some(300.0), Alignment::Start);
+        long.prepare_ellipsis(&mut system);
+        assert!(long.underline_rects().iter().map(|r| r.width).sum::<f32>() > underline_width);
     }
 
     #[test]

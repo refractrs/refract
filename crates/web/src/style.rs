@@ -230,6 +230,12 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
             if italic { "italic" } else { "normal" }.into(),
         );
     }
+    if let Some(underline) = s.underline {
+        out.insert(
+            "text-decoration-line",
+            if underline { "underline" } else { "none" }.into(),
+        );
+    }
     if let Some(family) = &s.font_family {
         out.insert("font-family", family.clone());
     }

@@ -181,6 +181,7 @@ impl TextEditor {
                 typography.weight as f32,
             )));
             styles.insert(StyleProperty::FontStyle(typography.font_style()));
+            styles.insert(StyleProperty::Underline(typography.underline));
             styles.insert(StyleProperty::FontVariations(typography.font_variations()));
             styles.insert(StyleProperty::LetterSpacing(typography.letter_spacing));
             styles.insert(StyleProperty::WordSpacing(typography.word_spacing));
