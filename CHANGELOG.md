@@ -2,6 +2,51 @@
 
 Notable changes to Refract, newest first.
 
+## 0.1.12
+
+- Add inherited `.automatic_feedback(bool)` control so applications can paint
+  their own hover and press states while individual children can opt back in.
+- Add `Field::text_highlights` for multiple UTF-16 decorations independent of
+  selection and formatting, with ordered painting on native and web hosts.
+  Empty highlights retain rich mode, editor identity, and composition.
+- Add explicit `FieldSizing::Content` for growing and shrinking plain or rich
+  fields on native and web. Keep fixed control heights by default and respect
+  explicit heights, fill height, and min/max constraints. Remeasure text,
+  width, and typography changes, and exclude hanging whitespace from native
+  multiline horizontal scroll bounds.
+- Refresh native cursors after layout and handled input, distinguish focusable
+  containers from activation targets, and reset cursors over host UI.
+- Preserve browser selections across retained editor reordering and text
+  updates. Use CSS highlight ranges for consistent active and menu-held
+  selection geometry, with inline decoration fallback on older browsers.
+- Add configurable selection and placeholder colors for native and web
+  fields, preserving host defaults when overrides are removed.
+- Expose the host's preferred light or dark color scheme through `Surface`
+  and observe native window theme and browser media-query changes.
+- Add `.cursor(...)` on all views with `PointerCursor` in the prelude.
+  Respect explicit cursor overrides on browser rich-text fields.
+- Add `.underline()` on text and field builders with inherited decoration
+  styling and native glyph-aligned geometry.
+- Add revisioned one-shot scroll position requests and an option to disable
+  browser overscroll effects and ancestor scroll chaining.
+- Add explicit `ScrollAnchoring` control while preserving platform anchoring
+  by default. Resolve application focus requests before recovery so only the
+  final target is revealed; retained same-node focus does not scroll. Keep
+  clipped containers out of scrolling and restore saved native selections
+  when application-painted highlights clear.
+- Include tagged geometry during keyboard and input dispatch so commands
+  can anchor menus immediately on native and web hosts.
+- Avoid flashing native scrollbars for zero-delta wheel lifecycle events.
+- Correct canvas culling in translated, clipped native containers and use
+  clip-only GPU layers for opaque groups to keep large grids visible.
+- Resolve incremental rendering damage through transforms, clips, and
+  opacity scopes. Preserve scoped partial replays and handle independent
+  insertions without repainting unchanged intervening content.
+- Reduce browser inline styles by sharing defaults in CSS and make
+  prerendered canvases fill their containers before live layout measurement.
+- Extend native, GPU, and browser regression coverage for editing, scrolling,
+  appearance, scoped rendering, and focus styles at fractional page zoom.
+
 ## 0.1.11
 
 - Add field selection bindings, bold/italic/underline spans, and explicit
