@@ -457,3 +457,119 @@ fn gpu_damage_overlay_expires_without_touching_retained_pixels() {
         0
     );
 }
+
+#[test]
+#[ignore = "requires GPU"]
+fn gpu_large_spreadsheet_remains_visible_after_resize() {
+    let mut gpu = Gpu::new();
+    for (w, h) in [(1600, 1000), (3200, 2000), (5120, 2880), (1600, 1000)] {
+        let mut commands = vec![];
+        // Shell, editor, scroll viewport and frozen panes introduce nested clips.
+        // A flat list of cells misses the large-window compositing failure.
+        for _ in 0..5 {
+            commands.push(DrawCommand::PushLayer {
+                clip: rect(0.0, 0.0, w as f32 / 2.0, h as f32 / 2.0),
+                radius: 0.0.into(),
+                opacity: 1.0,
+            });
+        }
+        for r in 0..40 {
+            for c in 0..24 {
+                let cell = rect(c as f32 * 112.0, r as f32 * 30.0, 112.0, 30.0);
+                commands.push(DrawCommand::Fill {
+                    rect: cell,
+                    radius: 0.0.into(),
+                    color: Color::WHITE,
+                });
+                commands.push(DrawCommand::PushLayer {
+                    clip: cell,
+                    radius: 0.0.into(),
+                    opacity: 1.0,
+                });
+                commands.push(fill(
+                    rect(cell.x + 10.0, cell.y + 10.0, 10.0, 10.0),
+                    Color(100, 100, 100, 255),
+                ));
+                commands.push(DrawCommand::PopLayer);
+            }
+        }
+        commands.extend((0..5).map(|_| DrawCommand::PopLayer));
+        let f = Frame {
+            commands,
+            background: Color::WHITE,
+            scale_factor: 2.0,
+        };
+        gpu.compare(&f, w, h);
+        let pixels = readback(&gpu.device, &gpu.queue, gpu.full.target());
+        assert!(
+            pixels
+                .chunks_exact(4)
+                .filter(|p| p[0] > 240 && p[1] > 240 && p[2] > 240)
+                .count()
+                > pixels.len() / 8,
+            "large grid rendered black at {w}x{h}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires GPU"]
+fn gpu_incremental_scoped_edits_match_full_rendering() {
+    use refract_core::Affine2d;
+    let mut gpu = Gpu::new();
+    let a = fill(rect(10.0, 10.0, 80.0, 50.0), Color(220, 30, 40, 255));
+    let b = fill(rect(35.0, 25.0, 80.0, 50.0), Color(20, 80, 210, 255));
+    let root = fill(rect(0.0, 0.0, 320.0, 220.0), Color(245, 245, 245, 255));
+    let clip = DrawCommand::PushLayer {
+        clip: rect(0.0, 0.0, 100.0, 90.0),
+        radius: 8.0.into(),
+        opacity: 1.0,
+    };
+    let transform = DrawCommand::PushTransform(Affine2d([0.95, 0.2, -0.1, 1.1, 90.0, 40.0]));
+    for scale in [1.0, 1.5, 2.0] {
+        let (w, h) = ((320.0 * scale) as u32, (220.0 * scale) as u32);
+        let base = vec![
+            root.clone(),
+            transform.clone(),
+            clip.clone(),
+            DrawCommand::PushOpacity(0.6),
+            a.clone(),
+            b.clone(),
+            DrawCommand::PopLayer,
+            DrawCommand::PopLayer,
+            DrawCommand::PopLayer,
+        ];
+        gpu.compare(&frame(base.clone(), scale), w, h);
+        let mut next = base.clone();
+        next[5] = fill(rect(40.0, 20.0, 85.0, 60.0), Color(20, 180, 80, 255));
+        let stats = gpu.compare(&frame(next.clone(), scale), w, h);
+        assert!(stats.pixels < u64::from(w) * u64::from(h));
+        // Two distant insertions must not pull the unchanged full-window fill
+        // into damage. Each can have its own clipping/opacity scope.
+        next.insert(0, fill(rect(2.0, 2.0, 3.0, 3.0), Color::BLACK));
+        next.push(fill(rect(12.0, 2.0, 3.0, 3.0), Color::BLACK));
+        assert!(gpu.compare(&frame(next.clone(), scale), w, h).pixels < 1000);
+        // Regroup identical overlapping primitives, then remove the subtree.
+        gpu.compare(&frame(base.clone(), scale), w, h);
+        next = vec![
+            root.clone(),
+            transform.clone(),
+            clip.clone(),
+            DrawCommand::PushOpacity(0.6),
+            a.clone(),
+            DrawCommand::PopLayer,
+            DrawCommand::PushOpacity(0.6),
+            b.clone(),
+            DrawCommand::PopLayer,
+            DrawCommand::PopLayer,
+            DrawCommand::PopLayer,
+        ];
+        gpu.compare(&frame(next, scale), w, h);
+        gpu.compare(&frame(vec![root.clone()], scale), w, h);
+        // Move a transformed subtree; old pixels must be cleared as well.
+        gpu.compare(&frame(base.clone(), scale), w, h);
+        let mut moved = base;
+        moved[1] = DrawCommand::PushTransform(Affine2d([1.0, 0.0, 0.0, 1.0, 130.0, 50.0]));
+        gpu.compare(&frame(moved, scale), w, h);
+    }
+}

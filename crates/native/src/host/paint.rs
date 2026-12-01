@@ -133,6 +133,7 @@ impl Host {
                 id,
                 Point::default(),
                 clip,
+                clip,
                 refract_core::Affine2d::IDENTITY,
                 canvas_time,
                 &mut frame,
@@ -161,6 +162,7 @@ impl Host {
         id: ElementId,
         origin: Point,
         inherited_clip: Rect,
+        surface_clip: Rect,
         parent_transform: refract_core::Affine2d,
         canvas_time: std::time::Duration,
         frame: &mut Frame,
@@ -194,6 +196,26 @@ impl Host {
             inherited_clip
         };
         let clip = entry.clip;
+        // Canvas visibility is tested in surface coordinates. Render clips and
+        // entry.clip remain in layout coordinates under their transform stack.
+        // Mixing the two hides icons inside translated, clipped popovers.
+        let surface_clip = if clipped {
+            let bounds = refract_core::Rect::new(
+                rect.x.into(),
+                rect.y.into(),
+                rect.width.into(),
+                rect.height.into(),
+            )
+            .transformed(world_transform);
+            surface_clip.intersect(Rect {
+                x: bounds.x as f32,
+                y: bounds.y as f32,
+                width: bounds.width as f32,
+                height: bounds.height as f32,
+            })
+        } else {
+            surface_clip
+        };
         self.paint_order.push(id);
         // Opacity includes the shadow, but the element's own content clip does
         // not cut it off. Ancestor clips continue to constrain the whole group.
@@ -330,10 +352,12 @@ impl Host {
                 bounds.height.into(),
             )
             .transformed(world_transform);
-            let visible = transformed_bounds.x < f64::from(inherited_clip.x + inherited_clip.width)
-                && transformed_bounds.y < f64::from(inherited_clip.y + inherited_clip.height)
-                && transformed_bounds.x + transformed_bounds.width > f64::from(inherited_clip.x)
-                && transformed_bounds.y + transformed_bounds.height > f64::from(inherited_clip.y)
+            let visible = transformed_bounds.x < f64::from(surface_clip.x + surface_clip.width)
+                && transformed_bounds.y < f64::from(surface_clip.y + surface_clip.height)
+                && transformed_bounds.x + transformed_bounds.width > f64::from(surface_clip.x)
+                && transformed_bounds.y + transformed_bounds.height > f64::from(surface_clip.y)
+                && surface_clip.width > 0.0
+                && surface_clip.height > 0.0
                 && bounds.width > 0.0
                 && bounds.height > 0.0;
             entry.canvas_visible = visible;
@@ -452,7 +476,15 @@ impl Host {
         // the declared children, while hit testing follows reverse paint order.
         children.sort_by_key(|id| self.entries[id].element.style.z_index);
         for child in children {
-            self.paint(child, origin, clip, world_transform, canvas_time, frame)?;
+            self.paint(
+                child,
+                origin,
+                clip,
+                surface_clip,
+                world_transform,
+                canvas_time,
+                frame,
+            )?;
         }
         if let Some((radius, alpha)) = feedback {
             frame.commands.push(DrawCommand::Fill {

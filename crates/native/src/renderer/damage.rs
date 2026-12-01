@@ -1,6 +1,9 @@
 //! Conservative damage planning, independent of the rasterizer and GPU API.
 //! Compare against the last *committed* frame, never an attempted presentation.
 
+mod diff;
+mod scopes;
+
 use super::{DrawCommand, Frame, GlyphRun, Rect};
 use skrifa::{instance::Size, raw::TableProvider, FontRef, GlyphId, MetadataProvider};
 use std::{
@@ -33,8 +36,9 @@ type GlyphBounds = HashMap<usize, (Weak<GlyphRun>, Option<Rect>)>;
 /// order, then `commit` only after successful rasterization. Present the retained
 /// target even for `None`: swapchain images need not preserve previous pixels.
 /// Invalidate when the retained target is lost. Resize, DPI and background changes
-/// are detected automatically. Structural/layer changes and filters deliberately
-/// favor correctness over minimal damage. Bounds follow the drawing contract:
+/// are detected automatically. Clips, transforms and opacity groups are resolved
+/// before diffing ink. Filters deliberately favor correctness over minimal damage.
+/// Bounds follow the drawing contract:
 /// primitives stay inside their boxes, glyphs use unhinted font outlines, and
 /// antialiasing extends coverage by at most one physical pixel. A backend with
 /// wider reconstruction filters must expand damage and selection accordingly.
@@ -67,38 +71,31 @@ impl DamageTracker {
         {
             return Damage::Full;
         }
-        let changed = changed_commands(&old.commands, &frame.commands);
-        if changed.is_empty() {
+        if old.commands == frame.commands {
             return Damage::None;
         }
+        // Filters read neighboring pixels/backdrops. Keep the full fallback for
+        // both sides, including removal of a previously filtered subtree.
+        if old
+            .commands
+            .iter()
+            .chain(&frame.commands)
+            .any(|c| matches!(c, DrawCommand::PushEffects { .. }))
+        {
+            return Damage::Full;
+        }
+        let Some(old_ink) = scopes::resolve(&old.commands, &mut self.glyphs) else {
+            return Damage::Full;
+        };
+        let Some(new_ink) = scopes::resolve(&frame.commands, &mut self.glyphs) else {
+            return Damage::Full;
+        };
         let mut bounds = None;
-        for command in changed {
-            // Changing an ancestor changes how every descendant is composed.
-            // Its own box does not necessarily bound overflowing content.
-            if is_layer(command) {
-                return Damage::Full;
-            }
-            let Some(rect) = command_bounds(command, &mut self.glyphs) else {
+        for ink in diff::changed(&old_ink, &new_ink) {
+            let Some(rect) = ink.bounds else {
                 return Damage::Full;
             };
-            if [rect.x, rect.y, rect.width, rect.height]
-                .iter()
-                .any(|v| !v.is_finite())
-            {
-                return Damage::Full;
-            }
             bounds = union(bounds, rect);
-        }
-        // Filters can sample outside damage, and backdrop filters depend on earlier
-        // siblings. Until dependencies are modeled, even an unchanged filter makes
-        // any changed frame a full repaint.
-        if frame.commands.iter().any(|c| {
-            matches!(
-                c,
-                DrawCommand::PushEffects { .. } | DrawCommand::PushTransform(_)
-            )
-        }) {
-            return Damage::Full;
         }
         let Some(rect) = bounds else {
             return Damage::None;
@@ -112,55 +109,30 @@ impl DamageTracker {
 
     /// Select intersecting primitives and all layer delimiters. This preserves
     /// painter's order, ancestor clipping and group opacity. Bounds are conservative;
-    /// unknown ink (e.g. color fonts) is always included. Use only for filter-free
+    /// unknown ink without a bounding clip is always included. Use only for filter-free
     /// regional repaints; `Full` must pass the original commands to the backend.
     pub fn commands_for_region(&mut self, frame: &Frame, region: PixelRect) -> Vec<DrawCommand> {
+        let Some(ink) = scopes::resolve(&frame.commands, &mut self.glyphs) else {
+            return frame.commands.clone();
+        };
+        let mut keep = vec![false; frame.commands.len()];
+        for item in ink {
+            keep[item.index] = item.bounds.is_none_or(|rect| {
+                pixels(rect, frame.scale_factor, u32::MAX, u32::MAX).is_some_and(|r| {
+                    u64::from(r.x) < u64::from(region.x) + u64::from(region.width)
+                        && u64::from(region.x) < u64::from(r.x) + u64::from(r.width)
+                        && u64::from(r.y) < u64::from(region.y) + u64::from(region.height)
+                        && u64::from(region.y) < u64::from(r.y) + u64::from(r.height)
+                })
+            });
+        }
         frame
             .commands
             .iter()
-            .filter(|command| {
-                if is_layer(command) {
-                    return true;
-                }
-                let Some(rect) = command_bounds(command, &mut self.glyphs) else {
-                    return true;
-                };
-                let Some(r) = pixels(rect, frame.scale_factor, u32::MAX, u32::MAX) else {
-                    return false;
-                };
-                u64::from(r.x) < u64::from(region.x) + u64::from(region.width)
-                    && u64::from(region.x) < u64::from(r.x) + u64::from(r.width)
-                    && u64::from(r.y) < u64::from(region.y) + u64::from(region.height)
-                    && u64::from(region.y) < u64::from(r.y) + u64::from(r.height)
-            })
-            .cloned()
+            .enumerate()
+            .filter(|(i, c)| keep[*i] || is_layer(c))
+            .map(|(_, c)| c.clone())
             .collect()
-    }
-}
-
-// Trim shared ends so inserting/removing a caret, selection or hover overlay
-// does not invalidate the rest of the display list. Multiple structural edits
-// may repaint extra content, but never require identity matching or hashing.
-fn changed_commands<'a>(old: &'a [DrawCommand], new: &'a [DrawCommand]) -> Vec<&'a DrawCommand> {
-    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-    let old = &old[prefix..];
-    let new = &new[prefix..];
-    let suffix = old
-        .iter()
-        .rev()
-        .zip(new.iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let old = &old[..old.len() - suffix];
-    let new = &new[..new.len() - suffix];
-    if old.len() == new.len() {
-        old.iter()
-            .zip(new)
-            .filter(|(a, b)| a != b)
-            .flat_map(|(a, b)| [a, b])
-            .collect()
-    } else {
-        old.iter().chain(new).collect()
     }
 }
 
@@ -430,7 +402,7 @@ mod tests {
         if let DrawCommand::PushLayer { opacity, .. } = &mut next.commands[0] {
             *opacity = 0.8;
         }
-        assert_eq!(tracker.plan(&next, 100, 100), Damage::Full);
+        assert!(matches!(tracker.plan(&next, 100, 100), Damage::Region(_)));
         let mut filtered = old.clone();
         filtered.commands[0] = DrawCommand::PushEffects {
             rect: Rect::default(),
@@ -532,6 +504,170 @@ mod canvas_tests {
                 width: 102,
                 height: 82
             })
+        );
+    }
+}
+
+#[cfg(test)]
+mod scoped_tests {
+    use super::*;
+    use refract_core::{Affine2d, Color};
+    fn fill(x: f32, y: f32, w: f32, h: f32) -> DrawCommand {
+        DrawCommand::Fill {
+            rect: Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            },
+            radius: 0.0.into(),
+            color: Color::BLACK,
+        }
+    }
+    fn frame(commands: Vec<DrawCommand>) -> Frame {
+        Frame {
+            commands,
+            background: Color::WHITE,
+            scale_factor: 1.0,
+        }
+    }
+    fn clip(x: f32, w: f32) -> DrawCommand {
+        DrawCommand::PushLayer {
+            clip: Rect {
+                x,
+                y: 0.0,
+                width: w,
+                height: 100.0,
+            },
+            radius: 0.0.into(),
+            opacity: 1.0,
+        }
+    }
+    #[test]
+    fn independent_insertions_skip_unchanged_full_window_ink_and_layer_delimiters() {
+        let old = frame(vec![
+            clip(0.0, 1000.0),
+            fill(0.0, 0.0, 1000.0, 900.0),
+            DrawCommand::PopLayer,
+        ]);
+        let next = frame(vec![
+            fill(5.0, 5.0, 5.0, 5.0),
+            clip(0.0, 1000.0),
+            fill(0.0, 0.0, 1000.0, 900.0),
+            DrawCommand::PopLayer,
+            fill(25.0, 5.0, 5.0, 5.0),
+        ]);
+        let mut damage = DamageTracker::default();
+        damage.commit(&old, 1000, 900);
+        assert_eq!(
+            damage.plan(&next, 1000, 900),
+            Damage::Region(PixelRect {
+                x: 4,
+                y: 4,
+                width: 27,
+                height: 7
+            })
+        );
+        damage.commit(&next, 1000, 900);
+        assert_eq!(
+            damage.plan(&old, 1000, 900),
+            Damage::Region(PixelRect {
+                x: 4,
+                y: 4,
+                width: 27,
+                height: 7
+            })
+        );
+    }
+    #[test]
+    fn transforms_and_clips_bound_changes_and_region_selection_in_surface_space() {
+        let transform = DrawCommand::PushTransform(Affine2d([2.0, 0.0, 0.0, 2.0, 200.0, 50.0]));
+        let old = frame(vec![
+            transform.clone(),
+            clip(0.0, 50.0),
+            fill(0.0, 10.0, 1000.0, 10.0),
+            DrawCommand::PopLayer,
+            DrawCommand::PopLayer,
+            fill(10.0, 10.0, 10.0, 10.0),
+        ]);
+        let mut next = old.clone();
+        next.commands[2] = fill(0.0, 12.0, 1000.0, 10.0);
+        let mut damage = DamageTracker::default();
+        damage.commit(&old, 1000, 900);
+        let region = PixelRect {
+            x: 199,
+            y: 69,
+            width: 102,
+            height: 26,
+        };
+        assert_eq!(damage.plan(&next, 1000, 900), Damage::Region(region));
+        assert_eq!(
+            damage.commands_for_region(&next, region),
+            next.commands[..5]
+        );
+        // Removing a transformed subtree clears its former presented location.
+        damage.commit(&next, 1000, 900);
+        assert_eq!(
+            damage.plan(&frame(vec![fill(10.0, 10.0, 10.0, 10.0)]), 1000, 900),
+            Damage::Region(PixelRect {
+                x: 199,
+                y: 73,
+                width: 102,
+                height: 22
+            })
+        );
+    }
+    #[test]
+    fn splitting_opacity_groups_is_not_mistaken_for_unchanged_ink() {
+        let a = fill(10.0, 10.0, 30.0, 30.0);
+        let b = fill(20.0, 20.0, 30.0, 30.0);
+        let old = frame(vec![
+            DrawCommand::PushOpacity(0.5),
+            a.clone(),
+            b.clone(),
+            DrawCommand::PopLayer,
+        ]);
+        let next = frame(vec![
+            DrawCommand::PushOpacity(0.5),
+            a,
+            DrawCommand::PopLayer,
+            DrawCommand::PushOpacity(0.5),
+            b,
+            DrawCommand::PopLayer,
+        ]);
+        let mut damage = DamageTracker::default();
+        damage.commit(&old, 1000, 900);
+        assert_eq!(
+            damage.plan(&next, 1000, 900),
+            Damage::Region(PixelRect {
+                x: 19,
+                y: 19,
+                width: 32,
+                height: 32
+            })
+        );
+    }
+    #[test]
+    fn removed_filters_and_invalid_scopes_keep_the_full_fallback() {
+        let old = frame(vec![
+            DrawCommand::PushEffects {
+                rect: Rect::default(),
+                radius: 0.0.into(),
+                blur: 3.0,
+                backdrop_blur: 0.0,
+                opacity: 1.0,
+            },
+            fill(10.0, 10.0, 10.0, 10.0),
+            DrawCommand::PopLayer,
+        ]);
+        let next = frame(vec![fill(10.0, 10.0, 10.0, 10.0)]);
+        let mut damage = DamageTracker::default();
+        damage.commit(&old, 1000, 900);
+        assert_eq!(damage.plan(&next, 1000, 900), Damage::Full);
+        damage.commit(&next, 1000, 900);
+        assert_eq!(
+            damage.plan(&frame(vec![DrawCommand::PopLayer]), 1000, 900),
+            Damage::Full
         );
     }
 }

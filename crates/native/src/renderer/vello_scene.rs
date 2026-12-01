@@ -406,6 +406,23 @@ fn skip_layer(commands: &mut std::slice::Iter<'_, DrawCommand>) {
 }
 
 fn push_clip(scene: &mut Scene, command: &DrawCommand, scale: Affine, opacity: f32) {
+    // Opaque clips do not need an isolated compositing buffer. Nested full-window
+    // layers exhaust Vello's blend storage at Retina resolutions (dense grids
+    // previously produced a transparent/black frame). Retain real layers only
+    // when opacity requires compositing the group as a whole.
+    if opacity == 1.0 {
+        let path = match command {
+            DrawCommand::PushLayer { clip, radius, .. } => rounded(*clip, *radius),
+            DrawCommand::PushInsetLayer {
+                rect,
+                radius,
+                insets,
+            } => RoundedBox::new(*rect, *radius).inset(*insets).path(),
+            _ => unreachable!(),
+        };
+        scene.push_clip_layer(Fill::NonZero, scale, &path);
+        return;
+    }
     match command {
         DrawCommand::PushLayer { clip, radius, .. } => scene.push_layer(
             Fill::NonZero,
