@@ -392,6 +392,20 @@ impl Host {
                     run: run.clone(),
                 });
             }
+            if entry.typography.underline {
+                for underline in block.underline_rects() {
+                    frame.commands.push(DrawCommand::Fill {
+                        rect: Rect {
+                            x: rect.x + left + underline.x,
+                            y: rect.y + top + underline.y,
+                            width: underline.width,
+                            height: underline.height,
+                        },
+                        radius: 0.0.into(),
+                        color: entry.typography.color,
+                    });
+                }
+            }
             if block.truncate {
                 frame.commands.push(DrawCommand::PopLayer);
             }

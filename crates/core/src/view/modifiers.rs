@@ -300,6 +300,11 @@ macro_rules! text_modifiers {
             $apply(self, move |e| e.style.italic = Some(true))
         }
 
+        /// Underline the text without changing its layout or box borders.
+        $visibility fn underline(self) -> $output {
+            $apply(self, move |e| e.style.underline = Some(true))
+        }
+
         /// Add spacing between letters in logical pixels. Negative values tighten text.
         $visibility fn letter_spacing(self, value: f32) -> $output {
             $apply(self, move |e| e.style.letter_spacing = Some(value))

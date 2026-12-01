@@ -35,11 +35,13 @@ fn typography_preserves_text_and_field_builders_and_rejects_invalid_updates() {
             let value = cx.state("value", || "One two".to_owned());
             let title: Text = text("One two")
                 .italic()
+                .underline()
                 .letter_spacing(spacing)
                 .word_spacing(2.0)
                 .heading(2);
             let input: Field = field(value)
                 .italic()
+                .underline()
                 .letter_spacing(spacing)
                 .word_spacing(2.0)
                 .placeholder("Type here");
@@ -55,6 +57,7 @@ fn typography_preserves_text_and_field_builders_and_rejects_invalid_updates() {
     for id in &children {
         let style = &host.elements[id].style;
         assert_eq!(style.italic, Some(true));
+        assert_eq!(style.underline, Some(true));
         assert_eq!(style.letter_spacing, Some(-0.5));
         assert_eq!(style.word_spacing, Some(2.0));
     }
