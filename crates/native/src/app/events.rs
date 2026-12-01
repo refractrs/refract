@@ -5,6 +5,13 @@ use refract_core::{
     PointerButtons, PointerEvent, PointerKind, PointerPhase,
 };
 
+/// Keyboard-triggered popovers need the same presented anchor geometry as
+/// pointer and editor-input handlers, including the first typed character.
+fn dispatch_key(app: &mut App, host: &Host, id: ElementId, key: KeyEvent) -> bool {
+    app.dispatch_event_with_geometry(id, Event::Key(key), |id| host.geometry(id))
+        .default_prevented
+}
+
 impl NativeApp {
     fn event_modifiers(&self) -> Modifiers {
         Modifiers {
@@ -94,23 +101,24 @@ impl NativeApp {
                     winit::keyboard::PhysicalKey::Code(code) => format!("{code:?}"),
                     _ => "Unidentified".into(),
                 };
-                self.app
-                    .dispatch_event(
-                        id,
-                        Event::Key(KeyEvent {
-                            key,
-                            code,
-                            state: if event.state == ElementState::Pressed {
-                                KeyState::Down
-                            } else {
-                                KeyState::Up
-                            },
-                            modifiers: self.event_modifiers(),
-                            repeat: event.repeat,
-                            is_composing: self.host.editor_composing(),
-                        }),
-                    )
-                    .default_prevented
+                let modifiers = self.event_modifiers();
+                dispatch_key(
+                    &mut self.app,
+                    &self.host,
+                    id,
+                    KeyEvent {
+                        key,
+                        code,
+                        state: if event.state == ElementState::Pressed {
+                            KeyState::Down
+                        } else {
+                            KeyState::Up
+                        },
+                        modifiers,
+                        repeat: event.repeat,
+                        is_composing: self.host.editor_composing(),
+                    },
+                )
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let p = position.to_logical::<f32>(scale);
@@ -317,5 +325,60 @@ impl NativeApp {
         }
         self.needs_frame = true;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use refract_core::prelude::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn first_character_key_handlers_receive_presented_anchor_geometry() {
+        let observed = Rc::new(RefCell::new(None));
+        let captured = observed.clone();
+        let mut app = App::new(
+            view()
+                .width(100.0)
+                .height(30.0)
+                .geometry_tag("cell-anchor")
+                .on_key(move |cx, event| {
+                    if event.key == LogicalKey::Character("/".into()) {
+                        *captured.borrow_mut() = cx
+                            .tagged_geometry()
+                            .iter()
+                            .find(|(tag, _)| tag == "cell-anchor")
+                            .map(|(_, geometry)| *geometry);
+                        cx.prevent_default();
+                    }
+                }),
+        );
+        let mut host = Host::new().unwrap();
+        let pending = app.prepare().unwrap().unwrap();
+        host.apply(&pending.update).unwrap();
+        app.commit(pending).unwrap();
+        host.frame(600.0, 400.0, 1.0, Color::WHITE).unwrap();
+        let target = app
+            .elements()
+            .into_iter()
+            .find(|(_, element)| element.geometry_tag.as_deref() == Some("cell-anchor"))
+            .unwrap()
+            .0;
+        let expected = host.geometry(target).unwrap();
+        assert!(dispatch_key(
+            &mut app,
+            &host,
+            target,
+            KeyEvent {
+                key: LogicalKey::Character("/".into()),
+                code: "Slash".into(),
+                state: KeyState::Down,
+                modifiers: Modifiers::default(),
+                repeat: false,
+                is_composing: false,
+            }
+        ));
+        assert_eq!(*observed.borrow(), Some(expected));
     }
 }

@@ -485,8 +485,12 @@ impl App {
             }
             cursor = if event.bubbles() { mount.parent } else { None };
         }
-        // Scroll handlers need the freshly moved geometry to extend active drags.
-        let tagged_geometry: Vec<_> = if matches!(event, Event::Pointer(_) | Event::Scroll(_)) {
+        // Drags and keyboard-triggered completions need current trigger bounds,
+        // including when an input has only just been mounted by a key handler.
+        let tagged_geometry: Vec<_> = if matches!(
+            event,
+            Event::Pointer(_) | Event::Scroll(_) | Event::Key(_) | Event::Input(_)
+        ) {
             self.mounts
                 .iter()
                 .filter_map(|(id, mount)| {
