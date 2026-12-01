@@ -1,6 +1,8 @@
 //! SVG lowering shared by browser rendering and deterministic prerendering.
 
-use refract_core::{DrawingCommand, FillRule, LineCap, LineJoin, Paint, Path, PathElement, Size};
+use refract_core::{
+    DrawingCommand, FillRule, Insets, LineCap, LineJoin, Paint, Path, PathElement, Size,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -30,6 +32,29 @@ impl SvgNode {
             .entry("style")
             .or_default()
             .push_str(&format!(";left:{x}px;top:{y}px"));
+    }
+
+    /// Prerendering knows drawing coordinates, but not the browser's layout.
+    /// Fill the content box until the live renderer measures and redraws it.
+    pub fn fit_container(&mut self, padding: Insets, preserve_aspect: bool) {
+        self.attrs.insert("width", "100%".into());
+        self.attrs.insert("height", "100%".into());
+        self.attrs.insert(
+            "preserveAspectRatio",
+            if preserve_aspect {
+                "xMidYMid meet"
+            } else {
+                "none"
+            }
+            .into(),
+        );
+        self.attrs.entry("style").or_default().push_str(&format!(
+            ";left:{}px;top:{}px;width:calc(100% - {}px);height:calc(100% - {}px)",
+            padding.left,
+            padding.top,
+            padding.left + padding.right,
+            padding.top + padding.bottom,
+        ));
     }
 
     pub fn html(&self) -> String {
@@ -423,5 +448,56 @@ mod prerender_tests {
             Default::default()
         )
         .is_err());
+    }
+
+    #[test]
+    fn prerendered_canvases_fill_the_content_box_before_measurement() {
+        let html = crate::prerender(
+            canvas(|g, frame| g.fill(&Path::rectangle(frame.bounds), Color::BLUE))
+                .fill_width()
+                .height(152.0),
+            Default::default(),
+        )
+        .unwrap();
+        assert!(html.contains("viewBox=\"0 0 300 152\""));
+        assert!(html.contains("width=\"100%\""));
+        assert!(html.contains("height=\"100%\""));
+        assert!(html.contains("preserveAspectRatio=\"none\""));
+        assert!(html.contains("width:calc(100% - 0px);height:calc(100% - 0px)"));
+
+        let mut padded = super::scene(&[], Size::new(300.0, 80.0), "padded");
+        padded.fit_container(
+            Insets {
+                left: 4.0,
+                right: 6.0,
+                top: 8.0,
+                bottom: 12.0,
+            },
+            false,
+        );
+        let padded = padded.html();
+        assert!(
+            padded.contains("left:4px;top:8px;width:calc(100% - 10px);height:calc(100% - 20px)")
+        );
+    }
+
+    #[test]
+    fn prerender_preserves_explicit_view_box_aspect_and_fixed_icon_coordinates() {
+        let html = crate::prerender(
+            canvas(|g, frame| g.fill(&Path::ellipse(frame.bounds), Color::BLUE))
+                .view_box(Rect::new(0.0, 0.0, 24.0, 24.0))
+                .width(24.0)
+                .height(24.0),
+            Default::default(),
+        )
+        .unwrap();
+        assert!(html.contains("viewBox=\"0 0 24 24\""));
+        assert!(html.contains("preserveAspectRatio=\"xMidYMid meet\""));
+
+        // Measured runtime SVGs retain pixel sizing, including padded canvases.
+        let live = super::scene(&[], Size::new(24.0, 24.0), "live").html();
+        assert!(live.contains("width=\"24\""));
+        assert!(live.contains("height=\"24\""));
+        assert!(!live.contains("100%"));
     }
 }

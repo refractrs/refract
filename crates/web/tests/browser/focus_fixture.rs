@@ -9,6 +9,10 @@ pub struct FocusFixture(Mount);
 
 #[wasm_bindgen]
 impl FocusFixture {
+    pub fn hydrated(&self) -> bool {
+        self.0.hydrated()
+    }
+
     pub fn last_error(&self) -> Option<String> {
         self.0.last_error()
     }
@@ -112,4 +116,74 @@ pub fn start_binding_fixture(host: web_sys::Element) -> Result<FocusFixture, JsV
             .child(text(cx.read(&log)).label("within-log")))
     });
     refract_web::mount(host, app, MountOptions::default()).map(FocusFixture)
+}
+
+fn style_application() -> impl View {
+    view_fn(|cx| {
+        let mode = cx.state("mode", || 0_u8);
+        let value = cx.state("value", || "Editable".to_owned());
+        let selected = cx.read(&mode);
+        let custom = selected == 1;
+        let editor = field(value)
+            .label("style-editor")
+            .style(refract_core::Style {
+                focus_ring: match selected {
+                    1 => Some(FocusRing::new(Color::BLACK, 4.0, 6.0)),
+                    2 => Some(FocusRing::default()),
+                    _ => None,
+                },
+                ..Default::default()
+            });
+        let mut root = v_stack().child(
+            v_stack()
+                .label("style-parent")
+                .focus_ring(FocusRing::none())
+                .focus_within(FocusRing::new(Color::BLACK, 3.0, 4.0))
+                .child(editor)
+                .child(view().label("style-box").modify(false, move |e| {
+                    if custom {
+                        e.style.layout = refract_core::Layout::Row;
+                        e.style.grow = 2.0;
+                        e.style.padding = Insets::all(12.0);
+                        e.style.radius = CornerRadii::all(6.0);
+                        e.style.z_index = 5;
+                    }
+                })),
+        );
+        for (label, value) in [
+            ("custom-styles", 1),
+            ("explicit-defaults", 2),
+            ("reset-styles", 0),
+        ] {
+            let mode = mode.clone();
+            root = root.child(
+                text(label)
+                    .label(label)
+                    .on_press(move |cx| mode.set(cx.runtime(), value)),
+            );
+        }
+        Ok(root)
+    })
+}
+
+#[wasm_bindgen]
+pub fn start_style_fixture(host: web_sys::Element, shadow: bool) -> Result<FocusFixture, JsValue> {
+    let html = refract_web::prerender(
+        style_application(),
+        refract_web::PrerenderOptions {
+            shadow,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    host.set_inner_html(&html);
+    refract_web::hydrate(
+        host,
+        style_application(),
+        MountOptions {
+            shadow,
+            ..Default::default()
+        },
+    )
+    .map(FocusFixture)
 }
