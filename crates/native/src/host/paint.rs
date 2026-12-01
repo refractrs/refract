@@ -64,6 +64,8 @@ impl Host {
             self.needs_layout = true;
         }
         if self.needs_layout {
+            let entries = &mut self.entries;
+            let text = &mut self.text;
             self.tree.compute_layout_with_measure(
                 self.root,
                 Size {
@@ -82,6 +84,21 @@ impl Host {
                             let mut context = context.borrow_mut();
                             if let Some((width, height)) = context.image_size {
                                 return image_measure(width, height, known, available);
+                            }
+                            if let Some(editor) = context
+                                .editor
+                                .and_then(|id| entries.get_mut(&id))
+                                .and_then(|entry| entry.editor.as_mut())
+                            {
+                                let width = known.width.unwrap_or(match available.width {
+                                    AvailableSpace::Definite(width) => width,
+                                    _ => 200.0,
+                                });
+                                return Size {
+                                    width,
+                                    height: known.height
+                                        .unwrap_or_else(|| editor.measured_height(width, text)),
+                                };
                             }
                             let align = context.align;
                             let Some(block) = context.block.as_mut() else {

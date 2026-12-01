@@ -5,6 +5,17 @@ use crate::{
     Style, View, ViewContext, ViewError,
 };
 
+/// How an editable control chooses its height when no height is specified.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldSizing {
+    /// Use a stable control height (36 pixels, or 96 for multiline fields).
+    #[default]
+    Fixed,
+    /// Grow and shrink with the text at the available width.
+    /// Minimum and maximum heights still apply; overflow scrolls internally.
+    Content,
+}
+
 /// A bound text control. These builders set native control properties directly.
 pub struct Field {
     binding: Binding<String>,
@@ -35,6 +46,14 @@ impl Field {
     /// focus, selection, undo history, and active composition are reset.
     pub fn multiline(mut self, value: bool) -> Self {
         self.element.input.as_mut().expect("field input").multiline = value;
+        self
+    }
+
+    /// Choose height sizing independently of plain or styled editing.
+    /// Explicit height and fill height take precedence. Changing sizing retains
+    /// the editor, including focus, selection, and active composition.
+    pub fn sizing(mut self, sizing: FieldSizing) -> Self {
+        self.element.input.as_mut().expect("field input").sizing = sizing;
         self
     }
 
