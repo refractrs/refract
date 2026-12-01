@@ -307,6 +307,13 @@ impl NativeApp {
         let scrollbar_hover_changed = self.host.reconcile_scrollbar_hover(
             (self.cursor_inside && !self.host.menu_is_open()).then_some(self.cursor),
         );
+        // Navigation, menu dismissal and scrolling can change the target while
+        // the mouse is stationary, without another CursorMoved event.
+        window.set_cursor(native_cursor(
+            &self.host,
+            self.cursor,
+            self.cursor_inside && self.window_focused,
+        ));
         match renderer.render(&frame)? {
             Presentation::Presented => {
                 self.presented += 1;
@@ -395,6 +402,12 @@ impl ApplicationHandler<()> for NativeApp {
             return;
         }
         if self.input_event(&event, window.scale_factor()) {
+            // Preventing application pointer defaults must not freeze OS feedback.
+            window.set_cursor(native_cursor(
+                &self.host,
+                self.cursor,
+                self.cursor_inside && self.window_focused,
+            ));
             return;
         }
         match event {
@@ -460,6 +473,7 @@ impl ApplicationHandler<()> for NativeApp {
                     return;
                 }
                 if self.host.scrollbar_drag(self.cursor) {
+                    window.set_cursor(winit::window::CursorIcon::Default);
                     self.needs_frame = true;
                     return;
                 }
@@ -474,22 +488,15 @@ impl ApplicationHandler<()> for NativeApp {
                     self.publish_editor_selection();
                     self.needs_frame = true;
                 }
-                window.set_cursor(
-                    if self
-                        .host
-                        .hit_test(self.cursor)
-                        .is_some_and(|id| self.host.is_editor(id))
-                    {
-                        winit::window::CursorIcon::Text
-                    } else if self.host.hit_test(self.cursor).is_some() {
-                        winit::window::CursorIcon::Pointer
-                    } else {
-                        winit::window::CursorIcon::Default
-                    },
-                );
+                window.set_cursor(native_cursor(
+                    &self.host,
+                    self.cursor,
+                    self.cursor_inside && self.window_focused,
+                ));
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor_inside = false;
+                window.set_cursor(winit::window::CursorIcon::Default);
                 self.needs_frame |= self.host.scrollbar_pointer(None);
                 self.needs_frame |= self.host.set_hover(None);
             }
@@ -599,6 +606,7 @@ impl ApplicationHandler<()> for NativeApp {
                 self.host.close_menu();
                 self.pressed = None;
                 self.cursor_inside = false;
+                window.set_cursor(winit::window::CursorIcon::Default);
                 self.needs_frame |= self.host.set_pressed(None);
                 self.needs_frame |= self.host.set_hover(None);
                 self.host.editor_ime(&winit::event::Ime::Disabled);
@@ -762,4 +770,66 @@ impl ApplicationHandler<()> for NativeApp {
 
 fn host_error(error: impl std::fmt::Display) -> NativeError {
     NativeError::Host(error.to_string())
+}
+
+fn native_cursor(host: &Host, point: Point, active: bool) -> winit::window::CursorIcon {
+    use refract_core::PointerCursor;
+    use winit::window::CursorIcon;
+    if !active || host.menu_is_open() || host.scrollbar_hit(point) {
+        return CursorIcon::Default;
+    }
+    match host.resolved_cursor(point) {
+        PointerCursor::Default => CursorIcon::Default,
+        PointerCursor::Pointer => CursorIcon::Pointer,
+        PointerCursor::Text => CursorIcon::Text,
+        PointerCursor::RowResize => CursorIcon::RowResize,
+        PointerCursor::ColumnResize => CursorIcon::ColResize,
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+    use refract_core::{prelude::*, Interaction};
+
+    #[test]
+    fn cursor_tracks_activation_and_stationary_layout_changes() {
+        let content = |clickable: bool, disabled: bool, cursor: Option<PointerCursor>| {
+            view()
+                .fill_width()
+                .fill_height()
+                .focusable(true)
+                .disabled(disabled)
+                .modify(false, move |element| {
+                    element.interaction = clickable.then_some(Interaction::Activate);
+                    element.style.cursor = cursor;
+                })
+        };
+        let mut app = App::new(content(true, false, None));
+        let mut host = Host::new().unwrap();
+        let point = crate::renderer::Point { x: 20.0, y: 20.0 };
+        for (clickable, disabled, cursor, expected) in [
+            (true, false, None, winit::window::CursorIcon::Pointer),
+            (false, false, None, winit::window::CursorIcon::Default),
+            (true, true, None, winit::window::CursorIcon::Default),
+            (
+                false,
+                false,
+                Some(PointerCursor::ColumnResize),
+                winit::window::CursorIcon::ColResize,
+            ),
+        ] {
+            app.set_view(content(clickable, disabled, cursor));
+            if let Some(pending) = app.prepare().unwrap() {
+                host.apply(&pending.update).unwrap();
+                app.commit(pending).unwrap();
+            }
+            host.frame(600.0, 500.0, 1.0, Color::WHITE).unwrap();
+            assert_eq!(native_cursor(&host, point, true), expected);
+            assert_eq!(
+                native_cursor(&host, point, false),
+                winit::window::CursorIcon::Default
+            );
+        }
+    }
 }

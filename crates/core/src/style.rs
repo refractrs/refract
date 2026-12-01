@@ -466,11 +466,22 @@ pub enum Layout {
     Scroll(Axis),
 }
 
+/// Explicit pointer feedback; absence preserves the host's automatic cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerCursor {
+    Default,
+    Pointer,
+    Text,
+    RowResize,
+    ColumnResize,
+}
+
 /// Portable layout, paint, and typography properties.
 /// Dimensions use logical pixels; spacing uses padding and gaps, without margins.
 /// Optional values leave the corresponding choice to the adapter when absent.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style {
+    pub cursor: Option<PointerCursor>,
     pub transform: crate::Transform,
     pub layout: Layout,
     pub padding: Insets,

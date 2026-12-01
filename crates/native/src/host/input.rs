@@ -6,6 +6,44 @@ use crate::renderer::Point;
 use refract_core::{ElementId, ElementKind, Interaction};
 
 impl Host {
+    pub fn pointer_cursor(&self, point: Point) -> Option<refract_core::PointerCursor> {
+        let mut target = self
+            .input
+            .capture
+            .values()
+            .next()
+            .copied()
+            .or_else(|| self.hit_test(point));
+        while let Some(id) = target {
+            let entry = self.entries.get(&id)?;
+            if let Some(cursor) = entry.element.style.cursor {
+                return Some(cursor);
+            }
+            target = entry.parent;
+        }
+        None
+    }
+    /// Focusable containers receive events without implying a clickable action.
+    pub fn resolved_cursor(&self, point: Point) -> refract_core::PointerCursor {
+        use refract_core::PointerCursor;
+        self.pointer_cursor(point).unwrap_or_else(|| {
+            let Some(id) = self.hit_test(point) else {
+                return PointerCursor::Default;
+            };
+            if self.is_editor(id) {
+                PointerCursor::Text
+            } else if self
+                .entries
+                .get(&id)
+                .is_some_and(|entry| entry.element.interaction == Some(Interaction::Activate))
+            {
+                PointerCursor::Pointer
+            } else {
+                PointerCursor::Default
+            }
+        })
+    }
+
     /// Pointer feedback belongs to the host, not to application graph state.
     pub fn set_hover(&mut self, target: Option<ElementId>) -> bool {
         let target = target.filter(|id| {

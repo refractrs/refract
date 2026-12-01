@@ -395,3 +395,29 @@ fn border_and_corner_values_preserve_builders_and_update_without_wrappers() {
     assert_eq!(host.elements[&id].style.radius, CornerRadii::all(6.0));
     assert_eq!(host.elements[&id].style.border.unwrap().bottom.width, 0.0);
 }
+
+#[test]
+fn cursor_overrides_preserve_builders_and_reset_on_composed_views() {
+    let content = |cursor: Option<PointerCursor>| {
+        let title: Text = text("Resize").cursor(PointerCursor::ColumnResize).heading(2);
+        let stack: Stack = h_stack().cursor(cursor).child(title);
+        stack.child(view_fn(|_| Ok(text("Composed"))).cursor(cursor))
+    };
+    let mut app = App::new(content(Some(PointerCursor::RowResize)));
+    let mut host = TestHost::default();
+    host.flush(&mut app).unwrap();
+    let root = host.children[&None][0];
+    let children = host.children[&Some(root)].clone();
+    assert_eq!(host.elements.len(), 4, "only the composed view needs a wrapper");
+    for cursor in [Some(PointerCursor::Default), None, Some(PointerCursor::Text)] {
+        app.set_view(content(cursor));
+        host.flush(&mut app).unwrap();
+        assert_eq!(host.children[&Some(root)], children);
+        assert_eq!(host.elements[&root].style.cursor, cursor);
+        assert_eq!(host.elements[&children[1]].style.cursor, cursor);
+        assert_eq!(
+            host.elements[&children[0]].style.cursor,
+            Some(PointerCursor::ColumnResize)
+        );
+    }
+}
