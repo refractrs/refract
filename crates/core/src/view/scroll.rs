@@ -77,7 +77,8 @@ pub enum ScrollPosition {
 /// Whether a scroll view follows its content's end when geometry changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScrollFollow {
-    /// Preserve the current position, subject to the scrollable bounds.
+    /// Do not follow the content end. Platform anchoring may still adjust the
+    /// position according to the viewport's `ScrollAnchoring` policy.
     #[default]
     None,
     /// Follow geometry changes while within two logical pixels of the old end.
@@ -85,15 +86,33 @@ pub enum ScrollFollow {
     EndWhenPinned,
 }
 
+/// Whether platform content anchoring can adjust a viewport after layout changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollAnchoring {
+    /// Use platform behavior. Web browsers may retain a visible content anchor;
+    /// native hosts currently retain the numeric offset instead.
+    #[default]
+    Automatic,
+    /// Preserve numeric offsets, without platform content anchoring.
+    None,
+}
+
 /// Behavioral properties of a scroll element, separate from its visual style.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollOptions {
     pub initial_position: ScrollPosition,
     pub follow: ScrollFollow,
+    pub anchoring: ScrollAnchoring,
+    /// Suppress elastic boundary effects and chaining into ancestor scroll views.
+    /// Normal scrolling, including momentum within the bounds, remains enabled.
+    pub overscroll_disabled: bool,
     /// Whether the adapter should deliver snapshots to the retained handler.
     pub observe: bool,
     /// Continuous host-frame motion in logical pixels per second. Zero stops immediately.
     pub velocity: ScrollOffset,
+    /// A one-shot programmatic position. A new revision reapplies the request;
+    /// later user scrolling is free until the next revision is supplied.
+    pub request: Option<(u64, ScrollOffset)>,
 }
 
 /// A scroll container with type-preserving style and behavior modifiers.
@@ -136,6 +155,21 @@ impl ScrollView {
         self
     }
 
+    /// Choose content anchoring independently of overscroll. Defaults to platform
+    /// behavior. Disable for virtualized content that maintains its own position.
+    /// An explicit follow policy takes precedence over automatic anchoring.
+    pub fn anchoring(mut self, anchoring: ScrollAnchoring) -> Self {
+        self.element.scroll.as_mut().unwrap().anchoring = anchoring;
+        self
+    }
+
+    /// Allow platform edge bounce and scroll chaining (enabled by default).
+    /// Disable for grids whose frozen panes must share the same bounded offset.
+    pub fn overscroll(mut self, enabled: bool) -> Self {
+        self.element.scroll.as_mut().unwrap().overscroll_disabled = !enabled;
+        self
+    }
+
     /// Applied once when this mounted scroll view first has a nonzero viewport.
     pub fn initial_position(mut self, position: ScrollPosition) -> Self {
         self.element.scroll.as_mut().unwrap().initial_position = position;
@@ -144,6 +178,11 @@ impl ScrollView {
 
     pub fn follow(mut self, policy: ScrollFollow) -> Self {
         self.element.scroll.as_mut().unwrap().follow = policy;
+        self
+    }
+
+    pub fn scroll_to(mut self, offset: ScrollOffset, revision: u64) -> Self {
+        self.element.scroll.as_mut().unwrap().request = Some((revision, offset));
         self
     }
 
@@ -203,6 +242,7 @@ pub struct ScrollTracker {
     previous: Option<ScrollMetrics>,
     notified: Option<ScrollMetrics>,
     motion_time: Option<std::time::Duration>,
+    applied_request: std::cell::Cell<Option<(u64, ScrollOffset)>>,
 }
 
 impl ScrollTracker {
@@ -213,6 +253,15 @@ impl ScrollTracker {
         axis: Axis,
         mut metrics: ScrollMetrics,
     ) -> ScrollMetrics {
+        if let Some(request) = options.request {
+            if self.applied_request.get() != Some(request)
+                && request.1.x.is_finite()
+                && request.1.y.is_finite()
+            {
+                metrics.offset = request.1;
+                self.applied_request.set(Some(request));
+            }
+        }
         let max = metrics.max_offset();
         let old_max = self.previous.map(ScrollMetrics::max_offset);
         let initial_end =
@@ -310,6 +359,45 @@ mod tests {
             },
             content_size: ScrollSize { width, height },
         }
+    }
+
+    #[test]
+    fn requests_apply_once_and_new_revisions_restore_the_requested_position() {
+        let mut tracker = ScrollTracker::default();
+        let offset = ScrollOffset { x: 40.0, y: 80.0 };
+        let mut options = ScrollOptions {
+            request: Some((1, offset)),
+            ..Default::default()
+        };
+        let first = tracker.resolve(options, Axis::Both, metrics(0.0, 0.0, 300.0, 500.0));
+        assert_eq!(first.offset, offset);
+        tracker.record(first);
+
+        let moved = metrics(100.0, 150.0, 300.0, 500.0);
+        assert_eq!(tracker.resolve(options, Axis::Both, moved).offset, moved.offset);
+        options.request = Some((2, offset));
+        assert_eq!(tracker.resolve(options, Axis::Both, moved).offset, offset);
+    }
+
+    #[test]
+    fn requests_respect_enabled_axes_bounds_and_finite_coordinates() {
+        let tracker = ScrollTracker::default();
+        let mut options = ScrollOptions {
+            request: Some((1, ScrollOffset { x: -20.0, y: 900.0 })),
+            ..Default::default()
+        };
+        let current = metrics(20.0, 30.0, 300.0, 500.0);
+        assert_eq!(
+            tracker.resolve(options, Axis::Vertical, current).offset,
+            ScrollOffset { x: 0.0, y: 400.0 }
+        );
+        options.request = Some((2, ScrollOffset { x: f64::NAN, y: 90.0 }));
+        assert_eq!(tracker.resolve(options, Axis::Both, current).offset, current.offset);
+        options.request = Some((2, ScrollOffset { x: 60.0, y: 90.0 }));
+        assert_eq!(
+            tracker.resolve(options, Axis::Horizontal, current).offset,
+            ScrollOffset { x: 60.0, y: 0.0 }
+        );
     }
 
     #[test]

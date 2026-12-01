@@ -183,6 +183,38 @@ fn no_overflow_means_no_scrollbar_and_removed_capture_is_safe() {
 }
 
 #[test]
+fn zero_delta_trackpad_phases_do_not_reveal_scrollbars() {
+    let (_, mut host) = setup(pane());
+    let bar = host.scrolling.bars[0];
+    let point = Point {
+        x: bar.track.x - 20.0,
+        y: bar.track.y + 10.0,
+    };
+    for phase in [
+        TouchPhase::Started,
+        TouchPhase::Moved,
+        TouchPhase::Ended,
+        TouchPhase::Cancelled,
+    ] {
+        // A zero-delta notification can also arrive during a captured gesture.
+        host.scrolling.target = Some(bar.target);
+        assert!(!host.scroll_event(point, Point::default(), phase, true));
+        paint(&mut host);
+        assert!(host.scrollbar_deadline().is_none());
+        assert_eq!(host.entries[&bar.target].scroll, Point::default());
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            assert!(host.scrolling.target.is_none());
+        }
+    }
+    assert!(host.scroll_event(point, Point { x: 0.0, y: -10.0 }, TouchPhase::Started, true));
+    paint(&mut host);
+    assert!(
+        host.scrollbar_deadline().is_some(),
+        "real movement still reveals the bars"
+    );
+}
+
+#[test]
 fn auto_hide_is_paint_only_and_removed_scrollbars_drop_their_deadlines() {
     let (mut app, mut host) = setup(pane());
     let bar = host.scrolling.bars[0];

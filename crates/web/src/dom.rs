@@ -93,6 +93,7 @@ struct Dom {
     revision: u64,
     calls: u64,
     adopting: bool,
+    pending_focus_recovery: Option<ElementId>,
     hydrated: bool,
     presentation: refract_core::PresentationState,
     exits: HashMap<ElementId, ExitDom>,
@@ -486,6 +487,7 @@ fn mount_inner(
             revision: 0,
             calls: 0,
             adopting,
+            pending_focus_recovery: None,
             hydrated: false,
             presentation: Default::default(),
             exits: HashMap::new(),
@@ -888,7 +890,10 @@ fn flush(inner: &Rc<Inner>) -> Result<(), JsValue> {
     let request = app
         .take_focus_request()
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    if let Some(target) = request {
+    let recovered = inner.dom.borrow_mut().pending_focus_recovery.take();
+    if let Some(target) = request.or_else(|| recovered.map(Some)) {
+        // Resolve the final target before focusing. An explicit request overrides
+        // recovery; a surviving fallback gets normal browser reveal behavior.
         // Keep the DOM borrow during the native call to suppress reentrant pairs.
         // Confirm the actual result once the call returns.
         inner.dom.borrow_mut().request_focus(target)?;
@@ -1659,29 +1664,27 @@ impl Dom {
             }
         }
 
-        if let Some(previous) = recover {
+        if recover.is_some() {
             if let Some(element) = active
                 .as_ref()
                 .and_then(|node| node.dyn_ref::<HtmlElement>())
             {
                 let _ = element.blur();
             }
-            let _ = previous;
-            if let Some(target) = candidates.into_iter().find(|id| {
+            self.pending_focus_recovery = candidates.into_iter().find(|id| {
                 self.entries
                     .get(id)
                     .is_some_and(|entry| entry.element.is_focusable())
-            }) {
-                let node = &self.entries[&target].node;
-                node.focus()?;
-            }
+            });
         } else if let Some(active) = active {
             // Moving a retained node may blur it. Restore only that same node;
             // unrelated updates must never steal focus from another mount.
             if self.root.contains(Some(&active)) && self.active_element().as_ref() != Some(&active)
             {
                 if let Some(element) = active.dyn_ref::<HtmlElement>() {
-                    let _ = element.focus();
+                    let options = web_sys::FocusOptions::new();
+                    options.set_prevent_scroll(true);
+                    let _ = element.focus_with_options(&options);
                 }
             }
         }

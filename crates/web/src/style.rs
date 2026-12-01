@@ -275,9 +275,19 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
     }
 
     if s.clipped {
-        out.insert("overflow", "hidden".into());
+        // Clipping is not a scroll surface. `hidden` still lets browser focus
+        // and scroll anchoring move children, which desynchronizes frozen panes.
+        out.insert("overflow", "clip".into());
     }
     if let Layout::Scroll(axis) = s.layout {
+        if e.scroll.is_some_and(|options| options.overscroll_disabled) {
+            out.insert("overscroll-behavior", "none".into());
+        }
+        if e.scroll
+            .is_some_and(|options| options.anchoring == ScrollAnchoring::None)
+        {
+            out.insert("overflow-anchor", "none".into());
+        }
         out.insert(
             "overflow-x",
             if matches!(axis, Axis::Horizontal | Axis::Both) {
@@ -663,4 +673,31 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn anchoring_is_independent_of_overscroll_and_follow_owns_position() {
+        let Some(Description::Element(mut element, _, _)) = view().describe() else {
+            panic!("element")
+        };
+        element.style.layout = Layout::Scroll(Axis::Vertical);
+        let mut options = ScrollOptions::default();
+        for disabled in [false, true] {
+            options.overscroll_disabled = disabled;
+            element.scroll = Some(options);
+            assert!(!css(&element).contains_key("overflow-anchor"));
+        }
+        options.anchoring = ScrollAnchoring::None;
+        element.scroll = Some(options);
+        assert_eq!(css(&element)["overflow-anchor"], "none");
+        options.anchoring = ScrollAnchoring::Automatic;
+        options.follow = ScrollFollow::EndWhenPinned;
+        element.scroll = Some(options);
+        assert_eq!(css(&element)["overflow-anchor"], "none");
+    }
+
 }

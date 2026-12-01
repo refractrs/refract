@@ -29,6 +29,9 @@ pub fn start_focus_fixture(host: web_sys::Element) -> Result<FocusFixture, JsVal
             if bits & 8 != 0 || (name == "b" && bits & 1 != 0) {
                 continue;
             }
+            if name == "c" {
+                content = content.child(view().height(100.0).key("gap"));
+            }
             let log = log.clone();
             content = content.child(
                 text(name)
@@ -186,4 +189,53 @@ pub fn start_style_fixture(host: web_sys::Element, shadow: bool) -> Result<Focus
         },
     )
     .map(FocusFixture)
+}
+
+#[wasm_bindgen]
+pub fn start_recovery_fixture(host: web_sys::Element) -> Result<FocusFixture, JsValue> {
+    let app = view_fn(|cx| {
+        let removed = cx.state("removed", || false);
+        let focus = cx.state("focus", || None::<u8>);
+        let log = cx.state("log", String::new);
+        let mut content = v_stack();
+        for id in 0..3 {
+            if id == 1 && cx.read(&removed) {
+                continue;
+            }
+            if id == 2 {
+                content = content.child(view().height(400.0).key("spacer"));
+            }
+            let log = log.clone();
+            content = content.child(
+                text(format!("target-{id}"))
+                    .label(format!("target-{id}"))
+                    .focusable(true)
+                    .focused_value(focus.clone(), id)
+                    .height(40.0)
+                    .on_focus_change(move |cx, active| {
+                        log.update(cx.runtime(), |log| log.push_str(&format!("{id}:{active};")));
+                    })
+                    .key(id),
+            );
+        }
+        Ok(v_stack()
+            .child(
+                scroll_view(content)
+                    .height(100.0)
+                    .width(200.0)
+                    .anchoring(ScrollAnchoring::None)
+                    .label("viewport"),
+            )
+            .child(
+                text("Remove and focus first")
+                    .label("replace-focus")
+                    .focusable(false)
+                    .on_press(move |cx| {
+                        removed.set(cx.runtime(), true);
+                        focus.set(cx.runtime(), Some(0));
+                    }),
+            )
+            .child(text(cx.read(&log)).label("recovery-log")))
+    });
+    refract_web::mount(host, app, MountOptions::default()).map(FocusFixture)
 }

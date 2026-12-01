@@ -576,7 +576,6 @@ impl ApplicationHandler<()> for NativeApp {
                 if self.host.menu_is_open() {
                     return;
                 }
-                self.needs_frame |= self.host.reveal_scrollbars_at(self.cursor);
                 let precise = matches!(delta, MouseScrollDelta::PixelDelta(_));
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(x, y) => Point {
@@ -588,6 +587,11 @@ impl ApplicationHandler<()> for NativeApp {
                         Point { x: p.x, y: p.y }
                     }
                 };
+                // Two-finger contact can emit zero-delta phase notifications.
+                // Preserve gesture lifecycle below without flashing the bars.
+                if delta.x != 0.0 || delta.y != 0.0 {
+                    self.needs_frame |= self.host.reveal_scrollbars_at(self.cursor);
+                }
                 if !self.wheel_event(delta, phase, precise) {
                     self.needs_frame |= self.host.scroll_event(self.cursor, delta, phase, precise);
                 }
