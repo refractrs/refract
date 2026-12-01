@@ -6,6 +6,19 @@ use std::collections::BTreeMap;
 pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
     let s = &e.style;
     let mut out = BTreeMap::new();
+    if let Some(cursor) = s.cursor {
+        out.insert(
+            "cursor",
+            match cursor {
+                PointerCursor::Default => "default",
+                PointerCursor::Pointer => "pointer",
+                PointerCursor::Text => "text",
+                PointerCursor::RowResize => "row-resize",
+                PointerCursor::ColumnResize => "col-resize",
+            }
+            .into(),
+        );
+    }
     // Base CSS establishes a stacking context even at the default index.
     if s.z_index != 0 {
         out.insert("z-index", s.z_index.to_string());
@@ -292,7 +305,7 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
             );
             out.insert("overflow-wrap", "anywhere".into());
             out.insert("overflow", "auto".into());
-            out.insert("cursor", "text".into());
+            out.entry("cursor").or_insert_with(|| "text".into());
         }
     }
     // Explicit follow policies own scroll anchoring for this viewport.
@@ -332,6 +345,29 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_cursor_overrides_take_precedence_and_reset_to_host_defaults() {
+        for rich_text in [false, true] {
+            let Some(Description::Element(mut element, _, _)) = view().describe() else {
+                panic!("element")
+            };
+            element.kind = ElementKind::TextInput;
+            element.input = Some(Box::new(TextInputProperties {
+                rich_text,
+                ..Default::default()
+            }));
+            for (cursor, expected) in [
+                (None, if rich_text { Some("text") } else { None }),
+                (Some(PointerCursor::ColumnResize), Some("col-resize")),
+                (Some(PointerCursor::Default), Some("default")),
+                (None, if rich_text { Some("text") } else { None }),
+            ] {
+                element.style.cursor = cursor;
+                assert_eq!(css(&element).get("cursor").map(String::as_str), expected);
+            }
+        }
+    }
 
     #[test]
     fn placeholder_color_can_change_and_reset() {

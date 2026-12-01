@@ -9,6 +9,13 @@ use std::{any::Any, rc::Rc};
 // One modifier definition serves concrete builders and the generic ViewExt fallback.
 macro_rules! element_modifiers {
     ($visibility:vis $output:ty, $apply:path) => {
+        /// Override the pointer cursor without adding interaction behavior.
+        /// Pass `None` to remove the override and restore normal cursor resolution.
+        $visibility fn cursor(self, value: impl Into<Option<$crate::PointerCursor>>) -> $output {
+            let value = value.into();
+            $apply(self, move |e| e.style.cursor = value)
+        }
+
         /// Describe insertion/removal under an animated transaction. Initial mount is immediate.
         $visibility fn transition(self, transition: $crate::Transition) -> $output {
             $apply(self, move |e| e.transition = Some(transition))
