@@ -342,7 +342,9 @@ impl NativeApp {
 
 impl ApplicationHandler<()> for NativeApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
+        if let Some(window) = &self.window {
+            self.surface
+                .sample_color_scheme(self.app.runtime_mut(), window);
             self.occluded = false;
             self.needs_frame = true;
             return;
@@ -366,6 +368,8 @@ impl ApplicationHandler<()> for NativeApp {
                 .expect("renderer factory consumed once")(
                 window.clone()
             )?);
+            self.surface
+                .sample_color_scheme(self.app.runtime_mut(), &window);
             self.window = Some(window);
             self.flush()
         })();
@@ -394,6 +398,18 @@ impl ApplicationHandler<()> for NativeApp {
             return;
         }
         match event {
+            WindowEvent::ThemeChanged(theme) => {
+                self.surface.driver.publish_color_scheme(
+                    self.app.runtime_mut(),
+                    if theme == winit::window::Theme::Dark {
+                        refract_core::ColorScheme::Dark
+                    } else {
+                        refract_core::ColorScheme::Light
+                    },
+                );
+                self.needs_frame = true;
+                window.request_redraw();
+            }
             WindowEvent::CloseRequested => {
                 self.surface.driver.close(self.app.runtime_mut());
                 self.app.dispose();

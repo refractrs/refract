@@ -27,6 +27,19 @@ impl NativeSurface {
         }
     }
 
+    // Sample once at startup/resume. ThemeChanged handles subsequent changes;
+    // querying platform appearance on every input flush is unnecessary work.
+    pub fn sample_color_scheme(&self, rt: &mut Runtime, window: &Window) {
+        self.driver.publish_color_scheme(
+            rt,
+            if window.theme() == Some(winit::window::Theme::Dark) {
+                refract_core::ColorScheme::Dark
+            } else {
+                refract_core::ColorScheme::Light
+            },
+        );
+    }
+
     pub fn sample(&self, rt: &mut Runtime, window: &Window) {
         self.driver.publish_active(rt, window.has_focus());
         let size = window.inner_size();

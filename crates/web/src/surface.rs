@@ -47,6 +47,7 @@ pub(super) struct SurfaceObserver {
     event_callback: Closure<dyn FnMut(web_sys::Event)>,
     resolution: RefCell<Option<web_sys::MediaQueryList>>,
     scale: Cell<f64>,
+    appearance: Option<web_sys::MediaQueryList>,
     _lease: DocumentLease,
 }
 
@@ -103,6 +104,7 @@ impl SurfaceObserver {
                 request(&inner);
             }
         });
+        let appearance = window.match_media("(prefers-color-scheme: dark)")?;
         let observer = Self {
             host,
             window,
@@ -115,6 +117,7 @@ impl SurfaceObserver {
             event_callback,
             resolution: RefCell::new(None),
             scale: Cell::new(0.0),
+            appearance,
             _lease: lease,
         };
         // Construct the owner before attaching resources so partial setup also cleans up.
@@ -129,6 +132,12 @@ impl SurfaceObserver {
         for event in EVENTS {
             observer.window.add_event_listener_with_callback(
                 event,
+                observer.event_callback.as_ref().unchecked_ref(),
+            )?;
+        }
+        if let Some(query) = &observer.appearance {
+            query.add_event_listener_with_callback(
+                "change",
                 observer.event_callback.as_ref().unchecked_ref(),
             )?;
         }
@@ -162,6 +171,18 @@ impl SurfaceObserver {
 
     pub fn sample(&self, inner: &Inner, rt: &mut Runtime) -> Result<(), JsValue> {
         self.watch_resolution()?;
+        inner.surface_driver.publish_color_scheme(
+            rt,
+            if self
+                .appearance
+                .as_ref()
+                .is_some_and(|query| query.matches())
+            {
+                refract_core::ColorScheme::Dark
+            } else {
+                refract_core::ColorScheme::Light
+            },
+        );
         let active = inner.dom.borrow().document.has_focus()?;
         inner.surface_driver.publish_active(rt, active);
         inner
@@ -271,6 +292,12 @@ fn host_error(error: JsValue) -> SurfaceError {
 impl Drop for SurfaceObserver {
     fn drop(&mut self) {
         self.resize.disconnect();
+        if let Some(query) = &self.appearance {
+            let _ = query.remove_event_listener_with_callback(
+                "change",
+                self.event_callback.as_ref().unchecked_ref(),
+            );
+        }
         self.mutation.disconnect();
         for event in EVENTS {
             let _ = self.window.remove_event_listener_with_callback(
