@@ -428,6 +428,17 @@ impl TextEditor {
         self.finish_edit(before)
     }
 
+    pub fn measured_height(&mut self, width: f32, text: &mut TextSystem) -> f32 {
+        let width = self.multiline.then_some(width);
+        if self.width != width {
+            self.width = width;
+            self.buffer.set_width(width);
+            self.reveal_caret = true;
+        }
+        self.buffer.refresh_layout(&mut text.fonts, &mut text.context);
+        self.buffer.try_layout().map_or(0.0, |layout| layout.height())
+    }
+
     pub fn paint(&mut self, bounds: Rect, focused: bool, text: &mut TextSystem, frame: &mut Frame) {
         self.bounds = bounds;
         let width = self.multiline.then_some(bounds.width);
@@ -578,7 +589,15 @@ impl TextEditor {
             .buffer
             .try_layout()
             .map_or(Point::default(), |layout| Point {
-                x: (layout.full_width() + 2.0 - self.bounds.width).max(0.0),
+                // Wrapped lines can hang whitespace beyond their line box.
+                // It must not create a scrollbar or shift every line left.
+                // Single-line fields still scroll trailing spaces and the caret.
+                x: (if self.multiline {
+                    layout.width()
+                } else {
+                    layout.full_width() + 2.0
+                } - self.bounds.width)
+                    .max(0.0),
                 y: (layout.height() - self.bounds.height).max(0.0),
             });
         (self.bounds, self.offset, max)
@@ -948,6 +967,65 @@ mod tests {
         assert!(!editor.can_command(EditCommand::Undo));
         editor.command(EditCommand::Redo, &mut clipboard, &mut text);
         assert_eq!(editor.buffer.raw_text(), format!("{original}日本"));
+    }
+
+    #[test]
+    fn wrapped_diff_text_does_not_scroll_hanging_whitespace_horizontally() {
+        let (mut editor, mut text, mut input) = setup(true);
+        input.value =
+            "Here we have a simple planning boardcat based on all the things we know".into();
+        input.highlights = vec![
+            TextHighlight {
+                range: refract_core::TextSelection {
+                    anchor: 30,
+                    focus: 35,
+                },
+                color: Color::rgb(255, 225, 225),
+            },
+            TextHighlight {
+                range: refract_core::TextSelection {
+                    anchor: 35,
+                    focus: 38,
+                },
+                color: Color::rgb(219, 244, 224),
+            },
+        ];
+        editor.sync(
+            &input,
+            &Typography {
+                size: 30.0,
+                weight: 650,
+                line_height: Some(46.5),
+                ..Default::default()
+            },
+            &mut text,
+        );
+        let mut frame = Frame {
+            commands: vec![],
+            background: Color::WHITE,
+            scale_factor: 1.0,
+        };
+        // Exercise wrapping boundaries, where hanging spaces can extend beyond
+        // the viewport even though every visible glyph fits on its line.
+        for width in 300..900 {
+            frame.commands.clear();
+            editor.set_scroll(Point { x: 8.0, y: 0.0 });
+            editor.paint(
+                Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: width as f32,
+                    height: 500.0,
+                },
+                false,
+                &mut text,
+                &mut frame,
+            );
+            assert!(editor.buffer.try_layout().unwrap().width() <= width as f32);
+            let (_, offset, max) = editor.scroll_geometry();
+            assert_eq!(max.x, 0.0, "wrapped text overflow at width {width}");
+            assert_eq!(offset.x, 0.0, "stale horizontal scroll must be clamped");
+        }
     }
 
     #[test]

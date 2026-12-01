@@ -58,6 +58,8 @@ pub struct TextInputProperties {
     pub placeholder: Option<String>,
     /// Allow line breaks; defaults to false. Changing this remounts the control.
     pub multiline: bool,
+    /// Height policy; explicit and fill heights take precedence.
+    pub sizing: crate::FieldSizing,
     /// Requested UTF-16 selection; `None` leaves the range under host control.
     pub selection: Option<crate::TextSelection>,
     /// Selection background; `None` preserves the host's default appearance.
@@ -81,6 +83,7 @@ impl Default for TextInputProperties {
             value: String::new(),
             placeholder: None,
             multiline: false,
+            sizing: crate::FieldSizing::default(),
             selection: None,
             selection_color: None,
             placeholder_color: None,

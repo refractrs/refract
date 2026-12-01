@@ -9,6 +9,8 @@
 mod canvas;
 #[path = "events.rs"]
 mod events;
+#[path = "field_sizing.rs"]
+mod field_sizing;
 #[path = "scroll.rs"]
 mod scroll;
 #[path = "surface.rs"]
@@ -592,6 +594,30 @@ fn mount_inner(
         capture: false,
     });
 
+    // A downloaded font can change plain content heights without resizing the
+    // control's assigned box. Reuse the geometry pass once font loading settles.
+    if let Ok(target) = js_sys::Reflect::get(
+        inner.dom.borrow().document.as_ref(),
+        &JsValue::from_str("fonts"),
+    )
+    .and_then(|fonts| fonts.dyn_into::<web_sys::EventTarget>())
+    {
+        let weak = Rc::downgrade(&inner);
+        let callback = Closure::new(move |_: web_sys::Event| {
+            if let Some(inner) = weak.upgrade() {
+                scroll::request(&inner);
+            }
+        });
+        target
+            .add_event_listener_with_callback("loadingdone", callback.as_ref().unchecked_ref())?;
+        inner.listeners.borrow_mut().push(Listener {
+            root: target,
+            name: "loadingdone",
+            callback,
+            capture: false,
+        });
+    }
+
     // Delegate input from the root. Scroll uses capture because native scroll
     // events do not bubble, and its geometry reads are batched separately.
     for name in [
@@ -887,6 +913,7 @@ fn flush(inner: &Rc<Inner>) -> Result<(), JsValue> {
         }
     }
 
+    field_sizing::measure(&inner.dom.borrow())?;
     let request = app
         .take_focus_request()
         .map_err(|e| JsValue::from_str(&e.to_string()))?;

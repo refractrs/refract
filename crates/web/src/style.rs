@@ -308,6 +308,23 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
         );
     }
     if let Some(input) = &e.input {
+        if s.width.is_none() && !s.fill_width {
+            out.insert("width", "200px".into());
+        }
+        if s.height.is_none() && !s.fill_height {
+            match input.sizing {
+                FieldSizing::Fixed => {
+                    out.insert(
+                        "height",
+                        if input.multiline { "96px" } else { "36px" }.into(),
+                    );
+                }
+                FieldSizing::Content if !input.rich_text => {
+                    out.insert("height", "var(--refract-field-height, auto)".into());
+                }
+                FieldSizing::Content => {}
+            }
+        }
         if let Some(color) = input.placeholder_color {
             out.insert("--refract-placeholder-color", color.css());
         }
@@ -700,4 +717,32 @@ mod policy_tests {
         assert_eq!(css(&element)["overflow-anchor"], "none");
     }
 
+    #[test]
+    fn field_height_policy_is_independent_of_editing_mode() {
+        for rich in [false, true] {
+            for multiline in [false, true] {
+                let Some(Description::Element(mut element, _, _)) = view().describe() else {
+                    panic!("element")
+                };
+                element.kind = ElementKind::TextInput;
+                element.input = Some(Box::default());
+                let input = element.input.as_mut().unwrap();
+                input.rich_text = rich;
+                input.multiline = multiline;
+                assert_eq!(
+                    css(&element)["height"],
+                    if multiline { "96px" } else { "36px" }
+                );
+                element.input.as_mut().unwrap().sizing = FieldSizing::Content;
+                assert_ne!(
+                    css(&element).get("height").map(String::as_str),
+                    Some("96px")
+                );
+                element.style.height = Some(80.0);
+                assert_eq!(css(&element)["height"], "80px");
+                element.style.fill_height = true;
+                assert_eq!(css(&element)["height"], "100%");
+            }
+        }
+    }
 }

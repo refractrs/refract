@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Field sizing checks</title>
+<div id="host" style="width:400px"></div><pre id="results">Running…</pre>
+<script type="module">
+import init, {start_field_fixture} from './layout_fixture.js';
+const checks = [], results = document.querySelector('#results');
+const settle = () => new Promise(resolve => setTimeout(resolve, 80));
+const check = (value, label) => { if (!value) throw Error(label); checks.push(`PASS: ${label}`); };
+const height = node => node.getBoundingClientRect().height;
+try {
+  await init();
+  for (const shadow of [true, false]) {
+    const host = document.querySelector('#host');
+    const app = start_field_fixture(host, shadow), root = host.shadowRoot || host;
+    const fields = [...root.querySelectorAll('[aria-label]')];
+    await settle();
+    for (const field of fields) check(height(field) === (field.getAttribute('aria-label').endsWith('-true') ? 96 : 36), 'fixed height is independent of editing mode');
+    for (const mode of [1, 2, 3, 4, 5, 1]) {
+      app.configure('First\nsecond\nthird', mode); await settle();
+      for (const field of fields) {
+        const multi = field.getAttribute('aria-label').endsWith('-true');
+        const natural = multi ? 72 : 24;
+        const expected = ({1:natural, 2:90, 3:Math.min(natural,40), 4:50, 5:160})[mode];
+        check(Math.abs(height(field) - expected) < 1, `height respects mode ${mode} (${field.getAttribute('aria-label')}): ${height(field)} vs ${expected}`);
+        check(root.querySelector(`[aria-label="${field.getAttribute('aria-label')}"]`) === field, 'sizing changes retain editor identity');
+        if (multi && mode === 3) check(field.scrollHeight > field.clientHeight, 'maximum height leaves internally scrollable text');
+      }
+    }
+    app.configure('Short', 1); await settle();
+    for (const field of fields) check(height(field) === 24, 'content height shrinks with text');
+    app.configure('', 1); await settle();
+    for (const field of fields) check(height(field) === 24, 'empty content fields retain one editable line');
+    app.configure('A long wrapped line with words to measure. '.repeat(5), 6); await settle();
+    const before = fields.map(height);
+    host.style.width = '180px'; await settle();
+    fields.forEach((field, index) => { if (field.getAttribute('aria-label').endsWith('-true')) check(height(field) > before[index], 'content remeasures when its container narrows'); });
+    check(!app.last_error(), 'field fixture has no runtime errors');
+    app.dispose(); host.replaceChildren(); host.style.width = '400px';
+    // A shadow root cannot be reused by another mount.
+    const next = host.cloneNode(); host.replaceWith(next);
+  }
+  results.textContent = checks.join('\n') + '\nALL CHECKS PASSED';
+} catch (error) {
+  results.textContent = checks.join('\n') + '\nFAIL: ' + error.stack;
+  throw error;
+}
+</script>

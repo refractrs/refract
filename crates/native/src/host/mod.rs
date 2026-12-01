@@ -26,6 +26,7 @@ use taffy::prelude::{NodeId, TaffyTree};
 
 #[derive(Default)]
 struct MeasureContext {
+    editor: Option<ElementId>,
     block: Option<TextBlock>,
     align: refract_core::Alignment,
     image_size: Option<(f32, f32)>,
@@ -316,6 +317,17 @@ impl Host {
                         self.tree.mark_dirty(entry.node)?;
                         self.needs_layout = true;
                     }
+                    if element.input != entry.element.input
+                        && element
+                            .input
+                            .as_ref()
+                            .is_some_and(|input| input.sizing == refract_core::FieldSizing::Content)
+                        && element.style.height.is_none()
+                        && !element.style.fill_height
+                    {
+                        self.tree.mark_dirty(entry.node)?;
+                        self.needs_layout = true;
+                    }
                     entry.element = element.clone();
                     if element.disabled {
                         if let Some(editor) = &mut entry.editor {
@@ -553,9 +565,24 @@ impl Host {
     fn refresh_text(&mut self, id: ElementId, inherited: &Typography) -> Result<()> {
         let entry = self.entries.get_mut(&id).unwrap();
         let typography = inherited.inherit(&entry.element.style);
+        let typography_changed = entry.typography != typography;
         entry.typography = typography.clone();
         if let (Some(editor), Some(input)) = (&mut entry.editor, &entry.element.input) {
             editor.sync(input, &typography, &mut self.text);
+        }
+        entry.text.borrow_mut().editor = entry
+            .element
+            .input
+            .as_ref()
+            .filter(|input| {
+                input.sizing == refract_core::FieldSizing::Content
+                    && entry.element.style.height.is_none()
+                    && !entry.element.style.fill_height
+            })
+            .map(|_| id);
+        if typography_changed && entry.text.borrow().editor.is_some() {
+            self.tree.mark_dirty(entry.node)?;
+            self.needs_layout = true;
         }
         let value = match entry.element.kind {
             ElementKind::Text => Some(entry.element.text.clone()),

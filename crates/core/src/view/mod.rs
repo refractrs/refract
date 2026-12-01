@@ -5,7 +5,7 @@ pub(crate) mod modifiers;
 mod primitives;
 mod scroll;
 
-pub use field::{field, Field};
+pub use field::{field, Field, FieldSizing};
 pub use modifiers::{KeyView, Memo, MemoView, Modified, Provided, ViewExt};
 pub use primitives::{
     h_stack, image, spacer, stack, text, v_stack, view, z_stack, Container, Direction, Image,

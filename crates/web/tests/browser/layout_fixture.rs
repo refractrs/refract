@@ -142,3 +142,78 @@ pub fn start_layout_fixture(host: web_sys::Element) -> Result<LayoutFixture, JsV
     host.set_inner_html(&html);
     refract_web::hydrate(host, application(), MountOptions::default()).map(LayoutFixture)
 }
+
+#[wasm_bindgen]
+pub struct FieldFixture(refract_web::InputMount<(State<String>, State<u8>)>);
+
+#[wasm_bindgen]
+impl FieldFixture {
+    pub fn configure(&self, value: String, mode: u8) -> Result<(), JsValue> {
+        self.0.update_inputs(move |(text, sizing), rt| {
+            text.set(rt, value);
+            sizing.set(rt, mode);
+        })
+    }
+    pub fn last_error(&self) -> Option<String> {
+        self.0.mount().last_error()
+    }
+    pub fn dispose(&self) {
+        self.0.mount().dispose();
+    }
+}
+
+#[wasm_bindgen]
+pub fn start_field_fixture(host: web_sys::Element, shadow: bool) -> Result<FieldFixture, JsValue> {
+    refract_web::mount_with_inputs(
+        host,
+        MountOptions {
+            shadow,
+            ..Default::default()
+        },
+        |rt| {
+            let text = State::new(rt, "First\nsecond\nthird".to_string());
+            let mode = State::new(rt, 0_u8);
+            let handles = (text.clone(), mode.clone());
+            let view = view_fn(move |cx| {
+                let mode = cx.read_state(&mode);
+                let single = cx.state("single", || "Short".to_owned());
+                let mut content = v_stack();
+                for rich in [false, true] {
+                    for multiline in [false, true] {
+                        let editor = field(if multiline {
+                            text.binding()
+                        } else {
+                            single.clone()
+                        })
+                        .multiline(multiline)
+                        .sizing(if mode == 0 {
+                            FieldSizing::Fixed
+                        } else {
+                            FieldSizing::Content
+                        })
+                        .label(format!("{rich}-{multiline}"))
+                        .style(refract_core::Style {
+                            width: if mode == 6 { None } else { Some(200.0) },
+                            fill_width: mode == 6,
+                            line_height: Some(24.0),
+                            min_height: (mode == 2).then_some(90.0),
+                            max_height: (mode == 3).then_some(40.0),
+                            height: (mode == 4).then_some(50.0),
+                            fill_height: mode == 5,
+                            ..Default::default()
+                        });
+                        let editor = if rich {
+                            editor.text_spans(vec![])
+                        } else {
+                            editor
+                        };
+                        content = content.child(v_stack().height(160.0).child(editor));
+                    }
+                }
+                Ok(content)
+            });
+            (view, handles)
+        },
+    )
+    .map(FieldFixture)
+}

@@ -69,7 +69,13 @@ pub(crate) fn style(element: &Element) -> Style {
         if source.width.is_none() && !source.fill_width {
             result.size.width = Dimension::length(200.0);
         }
-        if source.height.is_none() && !source.fill_height {
+        if source.height.is_none()
+            && !source.fill_height
+            && !element
+                .input
+                .as_ref()
+                .is_some_and(|input| input.sizing == refract_core::FieldSizing::Content)
+        {
             result.size.height = Dimension::length(
                 if element.input.as_ref().is_some_and(|input| input.multiline) {
                     96.0

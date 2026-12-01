@@ -449,3 +449,164 @@ fn document_shell_scrolls_over_inline_fields_and_page_margins() {
     assert!(host.scroll(Point { x: 250.0, y: 250.0 }, Point { x: 0.0, y: -50.0 }));
     assert!(host.entries[&viewport].scroll.y >= 50.0);
 }
+
+#[test]
+fn content_fields_follow_wrapped_content_height() {
+    for rich in [false, true] {
+        let (mut app, mut host) = setup(view_fn(move |cx| {
+            let value = cx.state("value", || {
+                "A rich field should measure its wrapped text instead of estimating height \
+             from character count. The editor layout determines how many lines fit \
+             across the available width, including styled spans and newlines."
+                    .to_owned()
+            });
+            let editor = field(value);
+            let editor = if rich {
+                editor.text_spans(vec![])
+            } else {
+                editor
+            };
+            Ok(editor
+                .multiline(true)
+                .sizing(FieldSizing::Content)
+                .width(420.0)
+                .font_size(16.0)
+                .line_height(24.0)
+                .min_height(24.0))
+        }));
+        let id = host.roots[0];
+        let initial = host.entries[&id].rect.height;
+        assert!(initial > 24.0);
+        assert_eq!(
+            host.geometry(id).unwrap().scroll.unwrap().max_offset().y,
+            0.0
+        );
+        app.dispatch(id, refract_core::Event::Input("Short\nsecond line".into()));
+        let pending = app.prepare().unwrap().unwrap();
+        host.apply(&pending.update).unwrap();
+        app.commit(pending).unwrap();
+        paint(&mut host);
+        let short = host.entries[&id].rect.height;
+        assert!(short < initial);
+        assert!(
+            (short - 48.0).abs() < 1.0,
+            "two lines should occupy 48px, got {short}"
+        );
+        assert_eq!(
+            host.geometry(id).unwrap().scroll.unwrap().max_offset().y,
+            0.0
+        );
+    }
+}
+
+#[test]
+fn rich_field_measurement_tracks_inherited_typography_and_explicit_height() {
+    let content = |line_height, height| {
+        v_stack()
+            .child(view_fn(move |cx| {
+                let value = cx.state("value", || "First\nsecond".to_owned());
+                let editor = field(value)
+                    .multiline(true)
+                    .text_spans(vec![])
+                    .sizing(FieldSizing::Content)
+                    .width(420.0);
+                Ok(if let Some(height) = height {
+                    editor.height(height)
+                } else {
+                    editor
+                })
+            }))
+            .modify(false, move |e| e.style.line_height = Some(line_height))
+    };
+    let (mut app, mut host) = setup(content(24.0, None));
+    let id = host.entries[&host.roots[0]].children[0];
+    for (line_height, height, expected) in [
+        (24.0, None, 48.0),
+        (32.0, None, 64.0),
+        (32.0, Some(40.0), 40.0),
+        (24.0, None, 48.0),
+    ] {
+        app.set_view(content(line_height, height));
+        if let Some(pending) = app.prepare().unwrap() {
+            host.apply(&pending.update).unwrap();
+            app.commit(pending).unwrap();
+        }
+        paint(&mut host);
+        let measured = host.entries[&id].rect.height;
+        assert!(
+            (measured - expected).abs() < 1.0,
+            "expected {expected}, got {measured}"
+        );
+    }
+}
+
+#[test]
+fn field_sizing_retains_identity_and_respects_constraints() {
+    for rich in [false, true] {
+        for multiline in [false, true] {
+            let content = move |sizing, min, max, height, fill| {
+                view_fn(move |cx| {
+                    let value = cx.state("value", || {
+                        if multiline {
+                            "First\nsecond\nthird"
+                        } else {
+                            "Short"
+                        }
+                        .to_owned()
+                    });
+                    let editor = field(value).multiline(multiline).sizing(sizing);
+                    let editor = if rich {
+                        editor.text_spans(vec![])
+                    } else {
+                        editor
+                    };
+                    Ok(v_stack()
+                        .height(160.0)
+                        .child(editor.style(refract_core::Style {
+                            width: Some(200.0),
+                            line_height: Some(24.0),
+                            min_height: min,
+                            max_height: max,
+                            height,
+                            fill_height: fill,
+                            ..Default::default()
+                        })))
+                })
+            };
+            let (mut app, mut host) = setup(content(FieldSizing::Fixed, None, None, None, false));
+            let id = host.entries[&host.roots[0]].children[0];
+            assert_eq!(
+                host.entries[&id].rect.height,
+                if multiline { 96.0 } else { 36.0 }
+            );
+            for (min, max, height, fill, expected) in [
+                (None, None, None, false, if multiline { 72.0 } else { 24.0 }),
+                (Some(90.0), None, None, false, 90.0),
+                (
+                    None,
+                    Some(40.0),
+                    None,
+                    false,
+                    if multiline { 40.0 } else { 24.0 },
+                ),
+                (None, None, Some(50.0), false, 50.0),
+                (None, None, None, true, 160.0),
+            ] {
+                app.set_view(content(FieldSizing::Content, min, max, height, fill));
+                let pending = app.prepare().unwrap().unwrap();
+                host.apply(&pending.update).unwrap();
+                app.commit(pending).unwrap();
+                paint(&mut host);
+                assert_eq!(host.entries[&host.roots[0]].children[0], id);
+                assert!(
+                    (host.entries[&id].rect.height - expected).abs() < 1.0,
+                    "rich={rich} multiline={multiline}: expected {expected}, got {}",
+                    host.entries[&id].rect.height
+                );
+                if multiline && max.is_some() {
+                    assert!(host.geometry(id).unwrap().scroll.unwrap().max_offset().y > 0.0);
+                }
+            }
+        }
+    }
+}

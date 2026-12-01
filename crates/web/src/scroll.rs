@@ -51,6 +51,9 @@ impl ScrollObserver {
         self.observer.disconnect();
         let mut observed = HashSet::new();
         for (id, entry) in &dom.entries {
+            if entry.element.input.is_some() && observed.insert(*id) {
+                self.observer.observe(&entry.node);
+            }
             if !managed(&entry.element) {
                 continue;
             }
@@ -148,6 +151,9 @@ pub(super) fn metrics(node: &HtmlElement) -> ScrollMetrics {
 
 fn sample(inner: &Rc<Inner>, now: std::time::Duration) {
     let mut dom = inner.dom.borrow_mut();
+    if let Err(error) = field_sizing::measure(&dom) {
+        *inner.error.borrow_mut() = Some(format!("field sizing: {error:?}"));
+    }
     // Read all geometry before policy writes, avoiding a layout read/write loop.
     let samples: Vec<_> = dom
         .entries
