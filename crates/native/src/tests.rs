@@ -1227,6 +1227,54 @@ fn scroll_follow_tracks_growth_but_respects_reading_older_content() {
 }
 
 #[test]
+fn automatic_feedback_can_be_disabled_for_a_menu_and_overridden_by_a_child() {
+    for color in [Color::rgb(233, 234, 237), Color::rgb(32, 34, 37)] {
+        let mut app = App::new(
+            v_stack()
+                .automatic_feedback(false)
+                .child(
+                    h_stack()
+                        .child(text("Menu item"))
+                        .on_press(|_| {})
+                        .label("Menu item")
+                        .background(color),
+                )
+                .child(
+                    h_stack()
+                        .child(text("Opt in"))
+                        .on_press(|_| {})
+                        .label("Opt in")
+                        .background(color)
+                        .automatic_feedback(true),
+                ),
+        );
+        let mut host = Host::new().unwrap();
+        flush(&mut app, &mut host);
+        frame(&mut host);
+        for (label, expected) in [("Menu item", false), ("Opt in", true)] {
+            let id = app
+                .elements()
+                .iter()
+                .find(|(_, e)| e.label.as_deref() == Some(label))
+                .unwrap()
+                .0;
+            host.set_hover(Some(id));
+            for pressed in [None, Some(id)] {
+                host.set_pressed(pressed);
+                let frame = frame(&mut host);
+                let alpha = if pressed.is_some() { 26 } else { 13 };
+                assert_eq!(
+                    frame.commands.iter().any(|command| matches!(
+                        command, DrawCommand::Fill { color: Color(0, 0, 0, a), .. } if *a == alpha
+                    )),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn hover_and_press_only_change_host_paint_and_ignore_disabled_or_removed_buttons() {
     let mut app = App::new(
         h_stack()

@@ -6,6 +6,16 @@ use std::collections::BTreeMap;
 pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
     let s = &e.style;
     let mut out = BTreeMap::new();
+    if let Some(enabled) = s.automatic_feedback {
+        out.insert(
+            "--refract-hover-brightness",
+            if enabled { ".95" } else { "1" }.into(),
+        );
+        out.insert(
+            "--refract-press-brightness",
+            if enabled { ".9" } else { "1" }.into(),
+        );
+    }
     if let Some(cursor) = s.cursor {
         out.insert(
             "cursor",
@@ -345,6 +355,32 @@ pub(crate) fn css(e: &Element) -> BTreeMap<&'static str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_feedback_uses_inherited_css_overrides_and_can_reset() {
+        let Some(Description::Element(mut element, _, _)) = view().describe() else {
+            panic!("element")
+        };
+        for (value, hover, press) in [
+            (Some(false), Some("1"), Some("1")),
+            (Some(true), Some(".95"), Some(".9")),
+            (None, None, None),
+        ] {
+            element.style.automatic_feedback = value;
+            let styles = css(&element);
+            assert_eq!(
+                styles.get("--refract-hover-brightness").map(String::as_str),
+                hover
+            );
+            assert_eq!(
+                styles.get("--refract-press-brightness").map(String::as_str),
+                press
+            );
+        }
+        let sheet = include_str!("base.css");
+        assert!(sheet.contains("brightness(var(--refract-hover-brightness, .95))"));
+        assert!(sheet.contains("brightness(var(--refract-press-brightness, .9))"));
+    }
 
     #[test]
     fn field_cursor_overrides_take_precedence_and_reset_to_host_defaults() {

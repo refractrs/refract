@@ -14,6 +14,17 @@ use taffy::{
 };
 
 impl Host {
+    fn automatic_feedback(&self, id: ElementId) -> bool {
+        let mut current = Some(id);
+        while let Some(entry) = current.and_then(|id| self.entries.get(&id)) {
+            if let Some(enabled) = entry.element.style.automatic_feedback {
+                return enabled;
+            }
+            current = entry.parent;
+        }
+        true
+    }
+
     pub fn frame(
         &mut self,
         width: f32,
@@ -156,6 +167,7 @@ impl Host {
     ) -> Result<()> {
         let paint_start = frame.commands.len();
         let focus_within = self.has_focus_within(id);
+        let automatic_feedback = self.hover == Some(id) && self.automatic_feedback(id);
         let entry = self.entries.get_mut(&id).unwrap();
         let layout = self.tree.layout(entry.node)?;
         let rect = Rect {
@@ -423,7 +435,7 @@ impl Host {
         // transparent activation region. CSS brightness preserves transparency;
         // filling it here creates a second rectangle inside app-owned row hovers.
         let has_opaque_surface = s.background.is_some_and(|color| color.3 == 255);
-        let feedback = (self.hover == Some(id) && !entry.element.disabled && has_opaque_surface)
+        let feedback = (automatic_feedback && !entry.element.disabled && has_opaque_surface)
             .then_some((s.radius, if self.pressed == Some(id) { 26 } else { 13 }));
         let has_opacity = s.opacity.is_some() || has_effects;
         let ring = if self.focus == Some(id)
